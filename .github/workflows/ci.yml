@@ -1,4 +1,4 @@
-# Runs on GitHub for every push and pull request: lint + tests.
+# Runs on GitHub for every push and pull request: lint + tests, and both Docker images are built.
 # The badge in the README and the green tick on GitHub come from here.
 name: CI
 
@@ -29,3 +29,36 @@ jobs:
 
       - name: Test
         run: uv run pytest
+
+  # Runs next to "check" (jobs are parallel unless one "needs" the other).
+  # Catches a broken Dockerfile before "make up" or a deployment does.
+  images:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false  # if one image breaks, still build the other: two problems are seen at once
+      matrix:  # the same steps, once per entry
+        include:
+          - name: api
+            dockerfile: Dockerfile.api
+          - name: airflow
+            dockerfile: Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build ${{ matrix.name }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          tags: db-delay-${{ matrix.name }}:ci
+          push: false  # only build here; publishing to a registry comes with the cloud step
+          load: true  # keep the image on the runner, so the next step can start it
+          cache-from: type=gha,scope=${{ matrix.name }}  # reuse layers of earlier runs (GitHub cache)
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+      - name: Smoke test the API image
+        if: matrix.name == 'api'
+        # Starts the image and imports the app: fails if a package or system library is missing
+        run: docker run --rm db-delay-api:ci python -c "import db_delay_mlops.api.main; print('api image ok')"
