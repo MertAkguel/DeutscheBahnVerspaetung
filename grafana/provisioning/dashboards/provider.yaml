@@ -1,0 +1,10 @@
+# Grafana loads every dashboard JSON in this folder at start-up (mounted from ./grafana/dashboards).
+apiVersion: 1
+
+providers:
+  - name: db-delay
+    folder: DB delay
+    type: file
+    allowUiUpdates: false  # the JSON in git is the truth; changes in the UI are not saved
+    options:
+      path: /var/lib/grafana/dashboards

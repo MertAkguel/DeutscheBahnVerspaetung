@@ -18,6 +18,7 @@ from db_delay_mlops.monitoring.decide import Decision, decide
 from db_delay_mlops.monitoring.drift import drift_table, load_current, load_reference
 from db_delay_mlops.monitoring.performance import champion_performance
 from db_delay_mlops.monitoring.served import served_performance
+from db_delay_mlops.monitoring.store import metric_rows, save_if_configured
 
 logger = logging.getLogger(__name__)
 
@@ -60,24 +61,18 @@ def monitor(month: str) -> Decision:
         return Decision(retrain=True, reasons=["there is no champion yet"])
     decision = decide(month, performance, drift)
     served = served_performance(month)  # None if nobody asked the API about this month
+    numbers = metric_rows(performance, drift, decision, served)  # the same numbers for MLflow and Postgres
+    verdict = "retrain" if decision.retrain else "skip"
 
     mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000"))
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name=f"monitor-{month}"):
-        mlflow.set_tags(
-            {
-                "month": month,
-                "champion_version": performance["champion_version"],
-                "decision": "retrain" if decision.retrain else "skip",
-            }
-        )
-        numbers = {k: v for k, v in performance.items() if isinstance(v, float)}
-        mlflow.log_metrics(numbers | {f"psi_{r['feature']}": r["psi"] for r in drift.iter_rows(named=True)})
-        mlflow.log_metric("n_strong_drift", int((drift["level"] == "strong").sum()))
-        if served:
-            mlflow.log_metrics(served)
+        mlflow.set_tags({"month": month, "champion_version": performance["champion_version"], "decision": verdict})
+        mlflow.log_metrics(numbers)
         mlflow.log_text(report(month, performance, drift, decision, served), "report.md")
         mlflow.log_text(drift.write_csv(), "drift.csv")
+
+    save_if_configured(month, numbers, performance["champion_version"], verdict)  # for the Grafana dashboard
 
     for reason in decision.reasons:
         logger.info("retrain: %s", reason)

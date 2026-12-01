@@ -1,8 +1,8 @@
-# Local stack: Airflow 3 (LocalExecutor) + Postgres + MLflow + prediction API + Streamlit demo.
+# Local stack: Airflow 3 (LocalExecutor) + Postgres + MLflow + prediction API + Streamlit demo + Grafana.
 #
 # Start:  make up   (creates the folders below, then: docker compose up -d --build)
 # UI:     Airflow http://localhost:8080, MLflow http://localhost:5000, API http://localhost:8000/docs,
-#         demo http://localhost:8501
+#         demo http://localhost:8501, Grafana http://localhost:3000
 # Stop:   docker compose down          (data stays: Postgres volume, ./data, ./mlflow_store)
 
 # Shared settings for every Airflow container. "&airflow-common" names this block,
@@ -27,6 +27,8 @@ x-airflow-common: &airflow-common
     MLFLOW_TRACKING_URI: http://mlflow:5000
     # The DAG tells the API to load a new champion (task reload_api)
     API_URL: http://api:8000
+    # The monitoring task writes its monthly numbers here; Grafana reads them
+    MONITORING_DB_URL: postgresql://airflow:airflow@postgres:5432/monitoring
   volumes:
     - ./dags:/opt/airflow/dags
     - ./logs:/opt/airflow/logs
@@ -170,5 +172,27 @@ services:
         condition: service_healthy
     restart: always
 
+  # Dashboard of the monthly monitoring (database "monitoring" in Postgres, written by the DAG task monitor).
+  # Data source and dashboard come from files in ./grafana, so it is ready after "make up".
+  grafana:
+    image: grafana/grafana-oss:12.0.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"  # local only: view without logging in
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: admin  # local only, to edit dashboards (user admin)
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/monitoring.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: always
+
 volumes:
   postgres-db:
+  grafana-data:

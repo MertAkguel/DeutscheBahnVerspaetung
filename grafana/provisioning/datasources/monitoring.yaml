@@ -1,0 +1,17 @@
+# Grafana reads this file at start-up: the Postgres database "monitoring" becomes a data source.
+apiVersion: 1
+
+datasources:
+  - name: Monitoring
+    uid: monitoring  # the dashboard refers to this id
+    type: grafana-postgresql-datasource
+    url: postgres:5432  # the Postgres container, by its service name
+    user: airflow
+    secureJsonData:
+      password: airflow  # local only
+    jsonData:
+      database: monitoring
+      sslmode: disable
+      postgresVersion: 1600
+    isDefault: true
+    editable: false
