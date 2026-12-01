@@ -25,7 +25,7 @@ As of 2026-11-24: a monthly Airflow pipeline downloads, builds and validates new
 | Experiment tracking and model registry | MLflow 3, LightGBM, quality gate with `@champion` / `@previous` | ✅ |
 | Workflow orchestration | Apache Airflow 3 (LocalExecutor), Docker Compose | ✅ |
 | Model deployment | FastAPI, Docker | ✅ local container |
-| Monitoring with conditional retraining | own PSI drift, champion scored on each new month, Airflow branching | ✅ |
+| Monitoring with conditional retraining | own PSI drift, champion scored on each new month, Airflow branching, Grafana dashboard | ✅ |
 | Best practices | pytest (unit + integration), ruff, pre-commit, Makefile, GitHub Actions | ✅ |
 | Demo app | Streamlit: a station's planned arrivals with their delay risk | ✅ |
 | Cloud and infrastructure as code | AWS, Terraform | ⬜ planned |
@@ -86,6 +86,7 @@ docker compose ps              # all services "Up", airflow-init "Exited (0)"
 | MLflow | http://localhost:5000 | runs, metrics, models with the aliases `@champion` and `@previous` |
 | API | http://localhost:8000/docs | try every endpoint in the browser |
 | Demo | http://localhost:8501 | pick a station and hours: the planned arrivals with their delay risk and the reasons |
+| Grafana | http://localhost:3000 | monitoring dashboard: model quality, calibration, drift and decisions per month |
 
 The demo reads the timetable from the DB Timetables API and needs `DB_CLIENT_ID` and `DB_API_KEY` in `.env` (free key, see [Prerequisites](#prerequisites)). Without a key it still offers a form for a single train. The DB publishes the timetable only about 18 hours ahead (measured, not documented), so the timetable tab works for today and tomorrow morning; the single-train form works for the next 7 days.
 
@@ -150,6 +151,7 @@ Once a month is over, its true delays are known. The task `monitor` in the month
 - **Why drift alone does not retrain:** a single month always differs from a whole year, e.g. the temperature in winter. The model has learned from the past 12 months, including the last winter, so drift is a hint for a human, not proof that the model got worse. The decision rests on the model's measured quality.
 - **Why ROC-AUC and not PR-AUC across months:** PR-AUC depends on the share of late trains, which differs from month to month; ROC-AUC does not.
 - **Results:** every check is a run `monitor-YYYY-MM` in the MLflow experiment `db-delay-monitoring`, with all metrics (one `psi_<feature>` per feature), the decision as a tag, and `report.md` and `drift.csv` as artifacts.
+- **Dashboard:** the same numbers also go into the Postgres database `monitoring`, table `monitoring_metrics` (one row per month and metric; checking a month again replaces its rows). Grafana (http://localhost:3000) reads that table. Data source and dashboard are provisioned from `grafana/`, so they are ready after `make up`. To fill it for past months: `make monitor MONTH=2026-09`.
 - **Answers the API really gave:** the API appends every prediction to `data/predictions/predictions-YYYY-MM-DD.jsonl` (one JSON line each). Once the month is over, `monitoring/served.py` matches them with the real arrivals (same station, planned time and destination) and reports `served_roc_auc`, `served_brier` and the mean prediction against the real late share. These numbers are reported but do not trigger retraining, because they rest on few requests.
 
 October 2026, champion v2: ROC-AUC unchanged (0.798), strong drift only in `temperature_2m` (PSI 1.65, an autumn month against the whole year), so the decision was **keep the champion**.
@@ -475,6 +477,7 @@ src/db_delay_mlops/
     performance.py          # the current champion scored on the new month
     decide.py               # rules: retrain or keep the champion, warnings
     served.py               # logged API predictions vs. real arrivals
+    store.py                # monthly numbers -> Postgres table monitoring_metrics (for Grafana)
     monitor.py              # runs all checks, logs to MLflow, prints retrain/skip for Airflow
   api/
     schemas.py              # Pydantic: what the API accepts and answers
@@ -486,7 +489,8 @@ src/db_delay_mlops/
 tests/                      # unit tests; tests/integration/ needs the running stack
 Dockerfile                  # Airflow image with the pipeline in its own venv
 Dockerfile.api              # slim image for the API
-docker-compose.yaml         # Postgres, MLflow, Airflow, API, Streamlit demo
+docker-compose.yaml         # Postgres, MLflow, Airflow, API, Streamlit demo, Grafana
+grafana/                    # Grafana data source and dashboard, loaded at start-up
 Makefile                    # shortcuts: make help
 data/                       # not in git: downloaded and collected data
 mlflow_store/               # not in git: MLflow database and model files

@@ -1,0 +1,175 @@
+{
+  "uid": "db-delay-monitoring",
+  "title": "DB delay: monthly monitoring",
+  "description": "Written by the Airflow task 'monitor' (src/db_delay_mlops/monitoring/) into the Postgres table monitoring_metrics.",
+  "tags": ["db-delay", "monitoring"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "time": { "from": "now-1y", "to": "now" },
+  "refresh": "",
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 4 },
+      "options": {
+        "mode": "markdown",
+        "content": "**One point per month.** After each month the champion predicts that month and is compared with reality. **Retrain** if its ROC-AUC drops by more than 0.02 or it is 3 months old; drift, a changed late share and calibration only **warn**. Details per month: MLflow experiment `db-delay-monitoring` (report.md). September 2026 was the early-stopping month of champion v2, so its numbers there are slightly optimistic."
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Model quality: ROC-AUC of the champion on each month",
+      "description": "Drops more than 0.02 below the value at registration -> retrain.",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT month AS time, CASE metric WHEN 'roc_auc' THEN 'on this month' ELSE 'at registration' END AS metric, value FROM monitoring_metrics WHERE $__timeFilter(month) AND metric IN ('roc_auc', 'baseline_roc_auc') ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3,
+          "custom": { "drawStyle": "line", "showPoints": "always", "pointSize": 9, "spanNulls": true, "lineWidth": 2 }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Calibration: share of late arrivals vs. mean prediction",
+      "description": "Mean prediction more than 3 percentage points away from reality -> warning.",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT month AS time, CASE metric WHEN 'late_share' THEN 'really late' WHEN 'mean_prediction' THEN 'predicted (mean)' ELSE 'served predictions (mean)' END AS metric, value FROM monitoring_metrics WHERE $__timeFilter(month) AND metric IN ('late_share', 'mean_prediction', 'served_mean_prediction') ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "custom": { "drawStyle": "line", "showPoints": "always", "pointSize": 9, "spanNulls": true, "lineWidth": 2 }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 4,
+      "type": "bargauge",
+      "title": "Data drift (PSI) per feature, latest month",
+      "description": "New month vs. a sample of the 12 months before. Below 0.1 stable, 0.1-0.25 moderate, above 0.25 strong (warning only).",
+      "gridPos": { "x": 0, "y": 13, "w": 12, "h": 10 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT replace(metric, 'psi_', '') AS feature, value AS psi FROM monitoring_metrics WHERE metric LIKE 'psi\\_%' AND month = (SELECT max(month) FROM monitoring_metrics) ORDER BY value DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.1 },
+              { "color": "red", "value": 0.25 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": { "values": true, "calcs": ["lastNotNull"], "fields": "/^psi$/" }
+      }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Decision per month",
+      "gridPos": { "x": 12, "y": 13, "w": 12, "h": 10 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT to_char(month, 'YYYY-MM') AS month, max(champion_version) AS champion, max(decision) AS decision, max(value) FILTER (WHERE metric = 'roc_auc') AS \"ROC-AUC\", max(value) FILTER (WHERE metric = 'late_share') AS \"late share\", max(value) FILTER (WHERE metric = 'n_strong_drift') AS \"features with strong drift\", max(value) FILTER (WHERE metric = 'served_matched') AS \"logged predictions matched\" FROM monitoring_metrics GROUP BY month ORDER BY month DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "decimals": 3 },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "late share" }, "properties": [{ "id": "unit", "value": "percentunit" }, { "id": "decimals", "value": 1 }] },
+          { "matcher": { "id": "byName", "options": "features with strong drift" }, "properties": [{ "id": "decimals", "value": 0 }] },
+          { "matcher": { "id": "byName", "options": "logged predictions matched" }, "properties": [{ "id": "decimals", "value": 0 }] },
+          {
+            "matcher": { "id": "byName", "options": "decision" },
+            "properties": [
+              { "id": "custom.cellOptions", "value": { "type": "color-text" } },
+              { "id": "mappings", "value": [{ "type": "value", "options": { "skip": { "color": "green", "text": "keep champion" }, "retrain": { "color": "orange", "text": "retrain" } } }] }
+            ]
+          }
+        ]
+      },
+      "options": { "showHeader": true }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Data drift (PSI) over the months",
+      "gridPos": { "x": 0, "y": 23, "w": 24, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT month AS time, replace(metric, 'psi_', '') AS metric, value FROM monitoring_metrics WHERE $__timeFilter(month) AND metric LIKE 'psi\\_%' ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3,
+          "custom": { "drawStyle": "line", "showPoints": "always", "pointSize": 7, "spanNulls": true },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "transparent", "value": null }, { "color": "red", "value": 0.25 }] }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi" } }
+    }
+  ]
+}
