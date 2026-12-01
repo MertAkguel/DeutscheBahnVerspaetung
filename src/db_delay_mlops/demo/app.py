@@ -12,7 +12,6 @@ Streamlit runs this file from top to bottom on every click. @st.cache_data keeps
 of slow calls (timetable, station list), so a click does not repeat them.
 """
 
-import os
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -22,8 +21,9 @@ from pydantic import ValidationError
 
 from db_delay_mlops.data.db_api import DBApiClient, DBApiSettings
 from db_delay_mlops.data.timetable import planned_arrivals
+from db_delay_mlops.settings import get_settings
 
-API_URL = os.environ.get("API_URL", "http://localhost:8000")
+API_URL = get_settings().api_url
 MAX_HOURS = 4  # one timetable call per hour and station level: keep within the free 60 calls per minute
 # The DB Timetables API answers 404 for hours further ahead (measured: about 18-20 hours, not documented),
 # so the timetable tab offers only today and tomorrow and says so when the DB has no plan yet.

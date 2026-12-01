@@ -66,10 +66,7 @@ class FakeApi:
 @pytest.fixture
 def run_app(monkeypatch, tmp_path):
     """Start the app against a FakeApi. Returns a function, so each test can configure the fake."""
-    # No DB key: no .env in the working directory and no DB_ variables (the real .env stays untouched)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DB_CLIENT_ID", raising=False)
-    monkeypatch.delenv("DB_API_KEY", raising=False)
+    # No DB key: tests/conftest.py hides the real .env and the DB_ variables for every test
     monkeypatch.delenv("API_URL", raising=False)
 
     def start(api: FakeApi) -> AppTest:

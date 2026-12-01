@@ -18,13 +18,13 @@ replaces its numbers instead of adding them twice.
 """
 
 import logging
-import os
 from datetime import date
 
 import polars as pl
 import psycopg
 
 from db_delay_mlops.monitoring.decide import Decision
+from db_delay_mlops.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ def save(month: str, numbers: dict[str, float], champion_version: str, decision:
 def save_if_configured(month: str, numbers: dict[str, float], champion_version: str, decision: str) -> None:
     """Write to Postgres when MONITORING_DB_URL is set (in the Docker stack). Never fails the check:
     MLflow has all numbers anyway, the dashboard is a view on them."""
-    url = os.environ.get("MONITORING_DB_URL")
+    url = get_settings().monitoring_db_url
     if not url:
         logger.info("MONITORING_DB_URL not set: numbers only in MLflow, not in the dashboard")
         return

@@ -8,7 +8,6 @@ Usage:
 
 import argparse
 import logging
-import os
 
 import mlflow
 import polars as pl
@@ -19,6 +18,7 @@ from db_delay_mlops.monitoring.drift import drift_table, load_current, load_refe
 from db_delay_mlops.monitoring.performance import champion_performance
 from db_delay_mlops.monitoring.served import served_performance
 from db_delay_mlops.monitoring.store import metric_rows, save_if_configured
+from db_delay_mlops.settings import configure_mlflow
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ def monitor(month: str) -> Decision:
     numbers = metric_rows(performance, drift, decision, served)  # the same numbers for MLflow and Postgres
     verdict = "retrain" if decision.retrain else "skip"
 
-    mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000"))
+    configure_mlflow()
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name=f"monitor-{month}"):
         mlflow.set_tags({"month": month, "champion_version": performance["champion_version"], "decision": verdict})

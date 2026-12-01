@@ -14,7 +14,6 @@ Usage:
 
 import argparse
 import logging
-import os
 
 import mlflow
 import mlflow.sklearn
@@ -23,6 +22,7 @@ from mlflow.exceptions import MlflowException
 
 from db_delay_mlops.models.evaluate import evaluate
 from db_delay_mlops.models.train import load_months
+from db_delay_mlops.settings import configure_mlflow
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ def model_uri_of(client: MlflowClient, run) -> str:
 
 def register_if_better(run_id: str, valid_month: str) -> dict:
     """Compare the model of run_id with the champion on valid_month; register and move the alias if better."""
-    mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000"))
+    configure_mlflow()
     client = MlflowClient()
 
     run = client.get_run(run_id)
