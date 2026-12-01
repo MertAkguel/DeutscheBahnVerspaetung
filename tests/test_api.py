@@ -103,6 +103,24 @@ def test_reload_loads_the_champion_again(client):
     assert client.get("/model").json()["model_version"] == response.json()["model_version"]
 
 
+@pytest.mark.parametrize(
+    ("header", "status"),
+    [
+        (None, 401),  # no token sent
+        ("Bearer wrong", 401),  # wrong token
+        ("secret-123", 401),  # right token, but without "Bearer "
+        ("Bearer secret-123", 200),  # the only way in
+    ],
+)
+def test_reload_needs_the_token_when_one_is_set(client, monkeypatch, header, status):
+    monkeypatch.setenv("RELOAD_TOKEN", "secret-123")  # like in the cloud
+    headers = {"Authorization": header} if header else {}
+    before = client.get("/model").json()["model_version"]
+    assert client.post("/reload", headers=headers).status_code == status
+    if status == 401:
+        assert client.get("/model").json()["model_version"] == before  # refused: the model did not change
+
+
 def test_train_types_list(client):
     types = client.get("/train-types").json()
     assert "ICE" in types and "RE" in types
