@@ -16,6 +16,8 @@ import httpx
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from db_delay_mlops.paths import ENV_FILE
+
 logger = logging.getLogger(__name__)
 
 Api = Literal["timetables", "stada"]
@@ -25,7 +27,8 @@ RETRY_STATUS = {429, 500, 502, 503, 504}
 class DBApiSettings(BaseSettings):
     """Read DB_CLIENT_ID and DB_API_KEY from the environment or from .env."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="DB_", extra="ignore")
+    # Absolute path: found from any folder (".env" alone would only work when started in the repo root)
+    model_config = SettingsConfigDict(env_file=ENV_FILE, env_prefix="DB_", extra="ignore")
 
     client_id: SecretStr
     api_key: SecretStr

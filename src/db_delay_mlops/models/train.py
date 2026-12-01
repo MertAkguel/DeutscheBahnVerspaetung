@@ -17,7 +17,6 @@ Usage:
 
 import argparse
 import logging
-import os
 import time
 import tomllib
 from datetime import date
@@ -36,6 +35,7 @@ from db_delay_mlops.models.calibration import CalibratedPipeline
 from db_delay_mlops.models.evaluate import evaluate
 from db_delay_mlops.models.preprocessing import CategoryCaster
 from db_delay_mlops.paths import CONFIG_DIR
+from db_delay_mlops.settings import configure_mlflow
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ def train(
     # Early stopping needs the stop month already prepared, with the categories of train
     X_stop_prepared = CategoryCaster(columns=TEXT_FEATURES).fit(X_train).transform(X_stop)
 
-    mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000"))
+    configure_mlflow()
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name=f"train-{valid_month}") as run:
         start = time.perf_counter()

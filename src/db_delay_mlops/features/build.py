@@ -16,11 +16,10 @@ import polars as pl
 from db_delay_mlops.features.columns import FEATURES, TARGET
 from db_delay_mlops.features.holidays import add_is_holiday
 from db_delay_mlops.features.weather import add_weather
-from db_delay_mlops.paths import DATA_DIR, STATIONS_FILE, TRAIN_TYPE_GROUPS_FILE
+from db_delay_mlops.paths import DATA_DIR, HF_DIR, STATIONS_FILE, TRAIN_TYPE_GROUPS_FILE
 
 logger = logging.getLogger(__name__)
 
-HF_DIR = DATA_DIR / "raw" / "hf" / "monthly_processed_data"
 OUT_DIR = DATA_DIR / "processed" / "arrivals"
 
 RAIL_GROUPS = ["long_distance", "regional", "s_bahn"]

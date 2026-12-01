@@ -4,8 +4,6 @@ Once a month is over, we know which trains were late. So the model in production
 scored on real outcomes, the most direct sign of whether it still works.
 """
 
-import os
-
 import mlflow
 import mlflow.sklearn
 from mlflow import MlflowClient
@@ -14,11 +12,12 @@ from db_delay_mlops.features.build import OUT_DIR
 from db_delay_mlops.models.evaluate import evaluate
 from db_delay_mlops.models.register import MODEL_NAME
 from db_delay_mlops.models.train import load_months
+from db_delay_mlops.settings import configure_mlflow
 
 
 def champion_performance(month: str, data_dir=OUT_DIR) -> dict:
     """Metrics of @champion on `month`, plus its metrics from training for comparison."""
-    mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000"))
+    configure_mlflow()
     client = MlflowClient()
     version = client.get_model_version_by_alias(MODEL_NAME, "champion")
     model = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}/{version.version}")

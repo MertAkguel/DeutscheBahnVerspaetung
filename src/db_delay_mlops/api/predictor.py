@@ -4,7 +4,6 @@ Kept apart from the web code (api/main.py), so it can be tested without HTTP and
 the web code stays thin: it only translates between HTTP and this class.
 """
 
-import os
 from dataclasses import dataclass, field
 from difflib import get_close_matches
 
@@ -20,6 +19,7 @@ from db_delay_mlops.features.columns import FEATURES
 from db_delay_mlops.features.serving import features_for
 from db_delay_mlops.models.calibration import CalibratedPipeline
 from db_delay_mlops.models.register import MODEL_NAME
+from db_delay_mlops.settings import configure_mlflow
 
 N_REASONS = 3
 
@@ -88,7 +88,7 @@ def top_reasons(contribution: np.ndarray, n: int = N_REASONS) -> list[Reason]:
 
 def load_champion() -> Predictor:
     """Load the model with the alias @champion from MLflow (once, when the API starts)."""
-    mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://127.0.0.1:5000"))
+    configure_mlflow()
     version = MlflowClient().get_model_version_by_alias(MODEL_NAME, "champion")
     # Load by version number, not by alias: if the alias moves while we load, version and model still match
     model = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}/{version.version}")

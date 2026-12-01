@@ -16,12 +16,12 @@ from pathlib import Path
 
 import polars as pl
 
-from db_delay_mlops.data.collect import STATIONS_FILE, save_raw
+from db_delay_mlops.data.collect import save_raw
 from db_delay_mlops.data.db_api import DBApiClient, DBApiSettings, RawResponse
+from db_delay_mlops.paths import HF_DIR, STATIONS_FILE
 
 logger = logging.getLogger(__name__)
 
-HF_DIR = Path("data/raw/hf/monthly_processed_data")
 FIRST_FULL_COVERAGE_MONTH = "2025-11"
 
 

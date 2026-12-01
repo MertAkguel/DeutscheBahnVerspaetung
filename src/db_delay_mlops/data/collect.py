@@ -20,12 +20,12 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 from db_delay_mlops.data.db_api import DBApiClient, DBApiSettings, RawResponse
+from db_delay_mlops.paths import DB_API_RAW_DIR, STATIONS_FILE
 
 logger = logging.getLogger(__name__)
 
 BERLIN = ZoneInfo("Europe/Berlin")
-RAW_DIR = Path("data/raw/db_api")
-STATIONS_FILE = Path("config/stations.csv")
+RAW_DIR = DB_API_RAW_DIR  # absolute (paths.py): works no matter from which folder it is started
 
 RAW_SCHEMA = {
     "fetched_at": pl.Datetime("us", "UTC"),

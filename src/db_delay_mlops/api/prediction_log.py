@@ -10,19 +10,18 @@ simply appended at the end, nothing has to be read or rewritten, and Polars read
 
 import json
 import logging
-import os
 from datetime import datetime
 from pathlib import Path
 
 from db_delay_mlops.api.schemas import ArrivalRequest, Prediction
-from db_delay_mlops.paths import DATA_DIR
+from db_delay_mlops.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 
 def log_dir() -> Path:
     """Where the logs go; the environment variable lets tests and containers choose another folder."""
-    return Path(os.environ.get("PREDICTION_LOG_DIR", DATA_DIR / "predictions"))
+    return get_settings().prediction_log_dir
 
 
 def log_predictions(arrivals: list[ArrivalRequest], predictions: list[Prediction], model_version: str) -> None:
