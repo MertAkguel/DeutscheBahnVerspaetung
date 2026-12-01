@@ -6,12 +6,13 @@ Then open http://localhost:8000/docs to try every endpoint in the browser.
 """
 
 import logging
+import secrets
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
 from db_delay_mlops.api.prediction_log import log_predictions
 from db_delay_mlops.api.predictor import Predictor, load_champion
@@ -25,6 +26,7 @@ from db_delay_mlops.api.schemas import (
     known_stations,
     known_train_types,
 )
+from db_delay_mlops.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -79,11 +81,22 @@ def create_app(load_predictor: Callable[[], Predictor] = load_champion) -> FastA
         """All train types the model knows (rail only, no buses)."""
         return known_train_types()
 
-    @app.post("/reload")
+    def require_reload_token(authorization: Annotated[str | None, Header()] = None) -> None:
+        """Runs before /reload. No RELOAD_TOKEN set (local): anyone may reload.
+        Set (cloud): the request must carry the header "Authorization: Bearer <token>"."""
+        token = get_settings().reload_token
+        if token is None:
+            return
+        expected = f"Bearer {token.get_secret_value()}"
+        # compare_digest takes the same time for every wrong token, so timing does not reveal its letters
+        if authorization is None or not secrets.compare_digest(authorization, expected):
+            raise HTTPException(status_code=401, detail="missing or wrong reload token")
+
+    @app.post("/reload", dependencies=[Depends(require_reload_token)])
     def reload(request: Request) -> ModelInfo:
         """Load the current @champion again. Airflow calls this after a new champion was registered.
 
-        Local demo: no login. On a real server this endpoint would need a token.
+        Protected by RELOAD_TOKEN when it is set (see settings.py).
         """
         previous = request.app.state.predictor.info.model_version
         request.app.state.predictor = load_predictor()  # one assignment: requests see the old or the new model
