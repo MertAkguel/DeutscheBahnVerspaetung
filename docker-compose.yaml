@@ -49,6 +49,7 @@ services:
       test: ["CMD", "pg_isready", "-U", "airflow"]
       interval: 10s
       retries: 5
+    restart: always  # without it Postgres stays down after Docker restarts, and Airflow loses its database
 
   # One-off job: creates or upgrades Airflow's tables, then exits
   airflow-init:
