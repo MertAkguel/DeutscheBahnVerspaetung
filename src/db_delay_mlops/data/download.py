@@ -7,17 +7,27 @@ Usage:
 
 import argparse
 import logging
+import sys
 from datetime import date
 from pathlib import Path
 
 from huggingface_hub import HfApi, hf_hub_download
+from huggingface_hub.errors import EntryNotFoundError
+
+from db_delay_mlops.paths import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
 REPO_ID = "piebro/deutsche-bahn-data"
 REPO_TYPE = "dataset"
 REMOTE_DIR = "monthly_processed_data"
-DEFAULT_DATA_DIR = Path("data/raw/hf")
+# Absolute, not Path("data/raw/hf"): Airflow starts bash tasks in a temporary folder,
+# a relative path would put the file there and build_features would not find it.
+DEFAULT_DATA_DIR = DATA_DIR / "raw" / "hf"
+
+
+class MonthNotPublishedError(Exception):
+    """The month is not on Hugging Face yet (it appears in the first days of the next month)."""
 
 
 def parse_month(value: str) -> date:
@@ -49,13 +59,19 @@ def resolve_revision(revision: str) -> str:
 def download_month(month: date, data_dir: Path, revision: str) -> Path:
     """Download one monthly file. Skips the download if the file is already there."""
     filename = f"{REMOTE_DIR}/data-{month:%Y-%m}.parquet"
-    path = hf_hub_download(
-        repo_id=REPO_ID,
-        repo_type=REPO_TYPE,
-        filename=filename,
-        revision=revision,
-        local_dir=data_dir,
-    )
+    try:
+        path = hf_hub_download(
+            repo_id=REPO_ID,
+            repo_type=REPO_TYPE,
+            filename=filename,
+            revision=revision,
+            local_dir=data_dir,
+        )
+    except EntryNotFoundError:  # the library only says "404 Client Error"
+        raise MonthNotPublishedError(
+            f"{month:%Y-%m} is not on Hugging Face yet (dataset commit {revision[:8]}). "
+            "New months appear in the first days of the following month; try again later."
+        ) from None
     logger.info("Ready: %s", path)
     return Path(path)
 
@@ -74,8 +90,12 @@ def main() -> None:
     revision = resolve_revision(args.revision)
     logger.info("Dataset %s at commit %s", REPO_ID, revision)
 
-    for month in month_range(args.start, args.end or args.start):
-        download_month(month, args.data_dir, revision)
+    try:
+        for month in month_range(args.start, args.end or args.start):
+            download_month(month, args.data_dir, revision)
+    except MonthNotPublishedError as error:
+        logger.error("%s", error)  # one clear line instead of a long traceback
+        sys.exit(1)  # still a failure: Airflow marks the task red and retries it
 
 
 if __name__ == "__main__":

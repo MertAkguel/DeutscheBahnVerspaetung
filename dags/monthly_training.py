@@ -3,7 +3,7 @@
 Runs on the 3rd of each month for the month before (the run on 2026-12-03 handles 2026-11),
 because a month is only complete once it is over.
 
-    pick_month -> download -> build_features -> validate -> monitor -> retrain_needed?
+    pick_month -> wait_for_data -> download -> build_features -> validate -> monitor -> retrain_needed?
                                                                          ├─ "retrain" -> train -> register -> reload_api
                                                                          └─ "skip"    -> keep_champion
 
@@ -34,6 +34,19 @@ def monthly_training():
         """The month this run is for: the month before the logical date (2026-12-03 -> "2026-11")."""
         last_day_of_previous_month = logical_date.replace(day=1) - timedelta(days=1)
         return last_day_of_previous_month.strftime("%Y-%m")
+
+    # A sensor: asks every hour "is the month on Hugging Face yet?" and waits up to 3 days.
+    # mode="reschedule": between the checks the task gives its slot back instead of sleeping in it.
+    @task.sensor(poke_interval=60 * 60, timeout=3 * 24 * 60 * 60, mode="reschedule")
+    def wait_for_data(month: str) -> bool:
+        import httpx  # imported here: the DAG file is parsed often, the import is only needed when it runs
+
+        url = (
+            "https://huggingface.co/datasets/piebro/deutsche-bahn-data/resolve/main/"
+            f"monthly_processed_data/data-{month}.parquet"
+        )
+        # 302 = the file exists (redirect to the download server), 404 = not published yet
+        return httpx.head(url, timeout=30).status_code in (200, 302)
 
     @task.bash(retries=3)  # downloads fail now and then (network), so try more often
     def download(month: str) -> str:
@@ -69,13 +82,14 @@ def monthly_training():
 
     @task.bash(retries=3, retry_delay=timedelta(minutes=1))
     def reload_api() -> str:
-        # The API loads @champion only at start-up: tell it to load again (harmless if nothing changed)
-        return "curl --fail --silent --show-error -X POST $API_URL/reload"
+        # The API loads @champion only at start-up: tell it to load again (harmless if nothing changed).
+        # The token header is ignored by an API without RELOAD_TOKEN (local), and required by one with it (cloud).
+        return 'curl --fail --silent --show-error -X POST -H "Authorization: Bearer ${RELOAD_TOKEN:-}" $API_URL/reload'
 
     keep_champion = EmptyOperator(task_id="keep_champion")  # does nothing: makes the "skip" path visible
 
     month = pick_month()
-    checked = download(month) >> build_features(month) >> validate(month)
+    checked = wait_for_data(month) >> download(month) >> build_features(month) >> validate(month)
     decision = monitor(month)
     checked >> decision
     mlflow_run_id = train(month)

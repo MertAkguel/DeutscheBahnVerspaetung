@@ -5,7 +5,15 @@ import polars as pl
 import pytest
 
 from db_delay_mlops.monitoring.decide import decide, months_between
-from db_delay_mlops.monitoring.drift import categorical_psi, drift_table, numeric_psi, psi
+from db_delay_mlops.monitoring.drift import (
+    CATEGORICAL,
+    NUMERIC,
+    categorical_psi,
+    drift_table,
+    load_reference,
+    numeric_psi,
+    psi,
+)
 
 rng = np.random.default_rng(0)
 
@@ -65,6 +73,27 @@ def test_drift_table_has_one_row_per_feature_strongest_first():
     assert result.height == 12  # every feature except "month"
     assert result.row(0, named=True)["feature"] == "temperature_2m"
     assert result.row(0, named=True)["level"] == "strong"
+
+
+def write_month(folder, month: str, rows: int = 100) -> None:
+    """A tiny built month with every column the drift needs."""
+    table = pl.DataFrame({c: rng.normal(10, 5, rows) for c in NUMERIC} | {c: ["x"] * rows for c in CATEGORICAL})
+    table.with_columns(y=pl.lit(0)).write_parquet(folder / f"arrivals-{month}.parquet")
+
+
+def test_reference_uses_the_months_that_exist_and_warns(tmp_path, caplog):
+    # quickstart: only 2 of the 12 months before October are built
+    write_month(tmp_path, "2026-08")
+    write_month(tmp_path, "2026-09")
+    reference = load_reference("2026-10", data_dir=tmp_path)
+    assert reference.height == 200  # both months, nothing invented
+    assert "2 of 12 months" in caplog.text
+
+
+def test_reference_without_any_month_fails_clearly(tmp_path):
+    write_month(tmp_path, "2026-10")  # only the month itself, nothing before it
+    with pytest.raises(FileNotFoundError, match="no built month before 2026-10"):
+        load_reference("2026-10", data_dir=tmp_path)
 
 
 def performance(**changes) -> dict:
