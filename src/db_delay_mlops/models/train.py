@@ -53,25 +53,9 @@ N_TRAIN_MONTHS = 11  # + 1 stop month = 12 months before valid_month
 EARLY_STOPPING_ROUNDS = 100
 SEED = 42
 
-# Settings from the Optuna search in notebooks/06_tuning_and_champion.ipynb (trial 28).
-# Tuning is repeated by hand from time to time, not every month.
-# Changed for the monthly run: the search used 3 weeks of data (1.1 M rows), the monthly
-# window has 12 months (about 17 M rows). With the tuned learning rate of 0.0336 early stopping
-# needed thousands of trees and the run took over an hour. A larger learning rate needs far fewer
-# trees, and with this much data it costs little quality. The limit of 2,000 trees is a safety net.
-LGBM_PARAMS = {
-    "n_estimators": 2000,  # upper limit, early stopping decides
-    "learning_rate": 0.1,  # tuned value on 3 weeks of data: 0.0336
-    "num_leaves": 238,
-    "min_child_samples": 56,
-    "colsample_bytree": 0.7742,
-    "subsample": 0.5511,
-    "subsample_freq": 1,
-    "reg_lambda": 3.5918,
-    # Same data, same seed -> same model: fixed order of the parallel sums (a bit slower)
-    "deterministic": True,
-    "force_row_wise": True,
-}
+# LightGBM settings live in config/training.toml (section [lightgbm]), not in the code:
+# a new tuning result (models/tune.py) is taken over by editing that file, nothing else.
+LGBM_PARAMS = load_training_config()["lightgbm"]
 LOG_EVERY_N_TREES = 100  # progress line in the log, so a long run is visibly alive
 
 # Types skops may load when the model is read again (see docs/baselines-und-vorverarbeitung.md)
