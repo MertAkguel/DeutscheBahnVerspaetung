@@ -2,12 +2,20 @@
 
 import pytest
 
-from db_delay_mlops.models.train import load_training_config, previous_months
+from db_delay_mlops.models.train import load_training_config, make_pipeline, previous_months
 
 
 def test_training_config_has_a_calibration_switch():
     config = load_training_config()
     assert isinstance(config["calibrate"], bool)  # "false" as text would be a bug: TOML must say false
+
+
+def test_lightgbm_settings_come_from_the_config():
+    settings = load_training_config()["lightgbm"]
+    assert {"n_estimators", "learning_rate", "num_leaves"} <= set(settings)  # the essentials are there
+    assert settings["deterministic"] is True  # reproducible: the quality gate compares fairly
+    model = make_pipeline()[-1]
+    assert model.get_params()["num_leaves"] == settings["num_leaves"]  # the pipeline really uses them
 
 
 def test_previous_months_within_a_year():

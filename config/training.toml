@@ -4,3 +4,20 @@
 # Correct the height of the probabilities after training (models/calibration.py).
 # The ranking of the trains, and so PR-AUC, stays the same. Off until we decide to use it.
 calibrate = false
+
+# Passed 1:1 to lightgbm.LGBMClassifier. Every run logs them as params in MLflow.
+# Source: Optuna search in notebooks/06_tuning_and_champion.ipynb (trial 28, on 3 weeks of data).
+# Changed for 12 months of data (~17 M rows): with the tuned learning rate of 0.0336 early stopping
+# needed thousands of trees; 0.1 needs far fewer and costs little quality.
+[lightgbm]
+n_estimators = 2000        # upper limit, early stopping decides (178 trees for October 2026)
+learning_rate = 0.1        # tuned value on 3 weeks of data: 0.0336
+num_leaves = 238
+min_child_samples = 56
+colsample_bytree = 0.7742
+subsample = 0.5511
+subsample_freq = 1
+reg_lambda = 3.5918
+# Same data, same seed -> same model: fixed order of the parallel sums (benchmark: costs < 10 %)
+deterministic = true
+force_row_wise = true
