@@ -33,6 +33,10 @@ API_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"  # past day-ahe
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"  # the current forecast (API, trains in the future)
 VARIABLES = ["temperature_2m", "precipitation", "weather_code"]
 
+# Answers that mean "try again later": too many requests (429) or a server problem (5xx).
+# Others like 400 (our request is wrong) would fail the same way every time: no retry.
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
 # WMO weather codes -> readable category (https://open-meteo.com/en/docs, section "WMO Weather interpretation codes")
 WEATHER_CATEGORIES = {
     "clear": [0],
@@ -52,6 +56,28 @@ def weather_category(code_col: str = "weather_code") -> pl.Expr:
     return pl.col(code_col).replace_strict(_CODE_TO_CATEGORY, default="unknown", return_dtype=pl.String)
 
 
+def get_json(url: str, params: dict, attempts: int, backoff: float, timeout: float = 60):
+    """GET with retries for short disturbances, waiting backoff, 2x backoff, 4x backoff, ... in between.
+
+    Training (fetch_month) can wait longer than the API, where a user waits for the answer.
+    After the last attempt the error is raised (the API turns it into 503).
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            response = httpx.get(url, params=params, timeout=timeout)
+            if response.status_code not in RETRY_STATUS or attempt == attempts:
+                response.raise_for_status()  # 2xx: nothing happens; 400 or the last 5xx: error
+                return response.json()
+            reason = f"HTTP {response.status_code}"
+        except httpx.TransportError as error:  # no answer at all: timeout, connection refused, ...
+            if attempt == attempts:
+                raise
+            reason = type(error).__name__
+        wait = backoff * 2 ** (attempt - 1)  # exponential backoff: give the server more time each round
+        logger.warning("Open-Meteo: %s (attempt %d of %d), next try in %.1f s", reason, attempt, attempts, wait)
+        time.sleep(wait)
+
+
 def fetch_month(month: date, batch_size: int = 25) -> pl.DataFrame:
     """Hourly day-ahead forecasts for all stations for one month."""
     coords = lookup("stada_name").sort("stada_name")
@@ -59,7 +85,7 @@ def fetch_month(month: date, batch_size: int = 25) -> pl.DataFrame:
     frames = []
     for start in range(0, coords.height, batch_size):
         batch = coords.slice(start, batch_size)
-        response = httpx.get(
+        results = get_json(
             API_URL,
             params={
                 # several locations in one request, comma-separated
@@ -70,10 +96,10 @@ def fetch_month(month: date, batch_size: int = 25) -> pl.DataFrame:
                 "hourly": ",".join(f"{v}_previous_day1" for v in VARIABLES),
                 "timezone": "Europe/Berlin",  # same local time as the timetable data
             },
-            timeout=60,
+            attempts=5,  # a batch job can wait: 2 + 4 + 8 + 16 s
+            backoff=2,
         )
-        response.raise_for_status()
-        frames.extend(_station_frames(batch["stada_name"], response.json(), suffix="_previous_day1"))
+        frames.extend(_station_frames(batch["stada_name"], results, suffix="_previous_day1"))
         logger.info(
             "Weather %s: %d/%d stations", f"{month:%Y-%m}", min(start + batch_size, coords.height), coords.height
         )
@@ -85,7 +111,7 @@ def fetch_month(month: date, batch_size: int = 25) -> pl.DataFrame:
 def fetch_forecast(stations: list[str], start: date, end: date) -> pl.DataFrame:
     """Hourly current forecast for some stations, from `start` to `end` (at most about 16 days ahead)."""
     coords = lookup("stada_name").filter(pl.col("stada_name").is_in(stations)).sort("stada_name")
-    response = httpx.get(
+    results = get_json(
         FORECAST_URL,
         params={
             "latitude": ",".join(str(x) for x in coords["lat"]),
@@ -95,10 +121,10 @@ def fetch_forecast(stations: list[str], start: date, end: date) -> pl.DataFrame:
             "hourly": ",".join(VARIABLES),  # same variables as in training, without "_previous_day1"
             "timezone": "Europe/Berlin",
         },
-        timeout=30,
+        attempts=3,  # a user is waiting: at most 0.5 + 1 s extra, then 503
+        backoff=0.5,
+        timeout=15,
     )
-    response.raise_for_status()
-    results = response.json()
     if isinstance(results, dict):  # one location: Open-Meteo returns one object instead of a list
         results = [results]
     return _combine(_station_frames(coords["stada_name"], results, suffix=""))

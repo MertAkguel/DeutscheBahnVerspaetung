@@ -15,12 +15,16 @@ Drift is only a hint, not a reason to retrain: one winter month always differs f
 whole year, and the model has seen last winter. See monitoring/decide.py.
 """
 
+import logging
+
 import numpy as np
 import polars as pl
 
 from db_delay_mlops.features.build import OUT_DIR
 from db_delay_mlops.features.columns import CODE_FEATURES, NUMERIC_FEATURES, TARGET, TEXT_FEATURES
 from db_delay_mlops.models.train import previous_months
+
+logger = logging.getLogger(__name__)
 
 # "month" is left out: one month against twelve always "drifts", by construction
 NUMERIC = [c for c in NUMERIC_FEATURES if c != "is_holiday"]
@@ -90,9 +94,27 @@ def drift_table(reference: pl.DataFrame, current: pl.DataFrame) -> pl.DataFrame:
 
 
 def load_reference(month: str, n_months: int = 12, data_dir=OUT_DIR) -> pl.DataFrame:
-    """A fixed-seed sample of the 12 months before `month`: the year the model has learned from."""
+    """A fixed-seed sample of the 12 months before `month`: the year the model has learned from.
+
+    Uses the months that are there and warns about the others (e.g. the quickstart builds only
+    3 months). A shorter reference is less representative: a summer-only reference makes every
+    autumn month look like strong drift. Fails only if not a single month before `month` exists.
+    """
+    wanted = previous_months(month, n_months)
+    available = [m for m in wanted if (data_dir / f"arrivals-{m}.parquet").exists()]
+    if not available:
+        raise FileNotFoundError(f"no built month before {month} in {data_dir}: drift needs at least one")
+    if len(available) < len(wanted):
+        missing = sorted(set(wanted) - set(available))
+        logger.warning(
+            "drift reference: %d of %d months (missing %s); fewer months = less reliable drift",
+            len(available),
+            len(wanted),
+            missing,
+        )
+
     frames = []
-    for m in previous_months(month, n_months):
+    for m in available:
         table = pl.read_parquet(data_dir / f"arrivals-{m}.parquet", columns=[*NUMERIC, *CATEGORICAL, TARGET])
         frames.append(table.sample(min(REFERENCE_ROWS_PER_MONTH, table.height), seed=0))
     return pl.concat(frames)
