@@ -19,6 +19,22 @@ def test_beats_champion(new, champion, promote):
 
 
 @pytest.mark.parametrize(
+    ("new_pr_auc", "new_brier", "promote"),
+    [
+        (0.5452, 0.1367, True),  # same ranking, more honest probabilities (v3 + calibration): promote
+        (0.5452, 0.1385, False),  # same ranking, worse probabilities: champion stays
+        (0.5452, 0.1379, False),  # same ranking, same Brier: nothing gained
+        (0.5460, 0.1400, True),  # better ranking wins even with a worse Brier: PR-AUC counts first
+        (0.5440, 0.1300, False),  # worse ranking is not saved by a better Brier
+        (0.5452 + 1e-9, 0.1367, True),  # a tiny float difference is still a tie
+    ],
+)
+def test_brier_breaks_a_tie(new_pr_auc, new_brier, promote):
+    champion = {"pr_auc": 0.5452, "brier": 0.1379}  # champion v3 on October 2026
+    assert beats_champion(new_pr_auc, champion["pr_auc"], new_brier, champion["brier"]) is promote
+
+
+@pytest.mark.parametrize(
     ("valid_month", "champion_month", "older"),
     [
         ("2026-09", "2026-10", True),  # backfill: must not replace the champion
