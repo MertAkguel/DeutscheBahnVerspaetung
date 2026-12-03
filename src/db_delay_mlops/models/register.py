@@ -28,19 +28,24 @@ logger = logging.getLogger(__name__)
 
 MODEL_NAME = "db-delay-lightgbm"
 MIN_IMPROVEMENT = 0.0  # PR-AUC points the new model must be better by; 0.0 = any improvement
+# Two PR-AUCs this close are "equal": the same trees give the same ranking, but the champion's value
+# is recomputed here while the new one comes from the training run (tiny float differences possible).
+PR_AUC_TIE = 1e-6
 
 
-def champion_pr_auc(client: MlflowClient, valid_month: str) -> tuple[float | None, str | None]:
-    """PR-AUC of the current champion on valid_month, or (None, None) if there is no champion yet."""
+def champion_scores(client: MlflowClient, valid_month: str) -> tuple[dict | None, str | None]:
+    """All metrics (pr_auc, brier, ...) of the current champion on valid_month, and its version.
+    (None, None) if there is no champion yet."""
     try:
         champion = client.get_model_version_by_alias(MODEL_NAME, "champion")
     except MlflowException:
         return None, None  # first run ever: nothing to compare with
 
-    model = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}@champion")
+    # By version number: if the alias moved meanwhile, the scores still belong to this version
+    model = mlflow.sklearn.load_model(f"models:/{MODEL_NAME}/{champion.version}")
     X_valid, y_valid = load_months([valid_month])
     p_valid = model.predict_proba(X_valid)[:, 1]
-    return evaluate(y_valid, p_valid)["pr_auc"], champion.version
+    return evaluate(y_valid, p_valid), str(champion.version)
 
 
 # The two gate rules as plain functions: no MLflow needed, so they are easy to test.
@@ -52,9 +57,24 @@ def is_older_than_champion(valid_month: str, champion_month: str | None) -> bool
     return champion_month is not None and valid_month < champion_month
 
 
-def beats_champion(new_pr_auc: float, champion_pr_auc: float | None) -> bool:
-    """Promote if there is no champion yet, or if the new model is better (equal is not enough)."""
-    return champion_pr_auc is None or new_pr_auc > champion_pr_auc + MIN_IMPROVEMENT
+def beats_champion(
+    new_pr_auc: float,
+    champion_pr_auc: float | None,
+    new_brier: float | None = None,
+    champion_brier: float | None = None,
+) -> bool:
+    """Promote if there is no champion yet, or if the new model ranks the trains better (PR-AUC).
+
+    Tie-break: with EQUAL PR-AUC, the lower Brier score wins. Same ranking, but probabilities
+    closer to reality (e.g. the same trees plus calibration). Without Brier values: equal is not enough.
+    """
+    if champion_pr_auc is None:
+        return True
+    if new_pr_auc > champion_pr_auc + MIN_IMPROVEMENT + PR_AUC_TIE:
+        return True
+    is_tie = abs(new_pr_auc - champion_pr_auc) <= PR_AUC_TIE
+    has_briers = new_brier is not None and champion_brier is not None
+    return is_tie and has_briers and new_brier < champion_brier
 
 
 def champion_valid_month(client: MlflowClient) -> str | None:
@@ -108,13 +128,18 @@ def register_if_better(run_id: str, valid_month: str) -> dict:
             "promoted": False,
         }
 
-    old_pr_auc, old_version = champion_pr_auc(client, valid_month)
-    promoted = beats_champion(new_pr_auc, old_pr_auc)
+    old_scores, old_version = champion_scores(client, valid_month)
+    old_pr_auc = old_scores["pr_auc"] if old_scores else None
+    old_brier = old_scores["brier"] if old_scores else None
+    new_brier = run.data.metrics.get("brier")
+    promoted = beats_champion(new_pr_auc, old_pr_auc, new_brier, old_brier)
 
     result = {
         "valid_month": valid_month,
         "new_pr_auc": new_pr_auc,
         "champion_pr_auc": old_pr_auc,
+        "new_brier": new_brier,
+        "champion_brier": old_brier,
         "champion_version": old_version,
         "promoted": promoted,
     }
@@ -122,8 +147,8 @@ def register_if_better(run_id: str, valid_month: str) -> dict:
     # Write the decision into the new run, so it is visible in MLflow next to the metrics
     with mlflow.start_run(run_id=run_id):
         mlflow.set_tag("gate_decision", "promoted" if promoted else "rejected")
-        if old_pr_auc is not None:
-            mlflow.log_metric("champion_pr_auc_same_month", old_pr_auc)
+        if old_scores is not None:
+            mlflow.log_metrics({"champion_pr_auc_same_month": old_pr_auc, "champion_brier_same_month": old_brier})
 
     if promoted:
         version = mlflow.register_model(model_uri, MODEL_NAME).version
@@ -134,16 +159,20 @@ def register_if_better(run_id: str, valid_month: str) -> dict:
         client.set_model_version_tag(MODEL_NAME, version, "valid_pr_auc", f"{new_pr_auc:.4f}")
         result["new_version"] = version
         logger.info(
-            "promoted: version %s is @champion (pr_auc %.4f vs. %s)",
+            "promoted: version %s is @champion (pr_auc %.4f vs. %s, brier %s vs. %s)",
             version,
             new_pr_auc,
             old_pr_auc,
+            new_brier,
+            old_brier,
         )
     else:
         logger.info(
-            "rejected: new pr_auc %.4f is not better than champion %.4f, champion stays",
+            "rejected: pr_auc %.4f vs. champion %.4f, brier %s vs. %s: not better, champion stays",
             new_pr_auc,
             old_pr_auc,
+            new_brier,
+            old_brier,
         )
 
     return result
