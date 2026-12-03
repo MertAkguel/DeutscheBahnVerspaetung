@@ -12,12 +12,12 @@ calibrate = false
 [lightgbm]
 n_estimators = 2000        # upper limit, early stopping decides (178 trees for October 2026)
 learning_rate = 0.1        # tuned value on 3 weeks of data: 0.0336
-num_leaves = 238
-min_child_samples = 56
-colsample_bytree = 0.7742
-subsample = 0.5511
+num_leaves = 432
+min_child_samples = 503
+colsample_bytree = 0.458
+subsample = 0.8438
 subsample_freq = 1
-reg_lambda = 3.5918
+reg_lambda = 0.0621
 # Same data, same seed -> same model: fixed order of the parallel sums (benchmark: costs < 10 %)
 deterministic = true
 force_row_wise = true
