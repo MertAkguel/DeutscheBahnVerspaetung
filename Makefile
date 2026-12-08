@@ -10,12 +10,22 @@ ifeq ($(wildcard $(GIT_SH)),)
 $(error Git Bash not found at $(GIT_SH). Install Git for Windows or pass GIT_SH=<path to sh.exe>)
 endif
 SHELL := $(GIT_SH)
+else
+SHELL := /bin/bash  # not /bin/sh: on Ubuntu that is "dash", which knows no pipefail
 endif
+# pipefail: "a | b" fails when a fails, not only when b fails. Without it, "train | tail -1" in the
+# target train would report success even if the training crashed (tail itself never fails).
+.SHELLFLAGS := -o pipefail -c
 
 # Default month; override with: make data MONTH=2026-11
 MONTH ?= 2026-10
+# Months the trees learn from; the quickstart uses 1 to be fast
+TRAIN_MONTHS ?= 11
+# The three months the quickstart downloads: one to train on, one to stop on, one to compare on
+QUICK_MONTHS := 2026-08 2026-09 2026-10
 
-.PHONY: help install lint format test integration check data monitor up down restart-api logs train export api demo
+.PHONY: help install lint format test integration check data monitor up down restart-api logs train export api demo \
+	quickstart wait-mlflow
 
 help:  ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -62,8 +72,28 @@ logs:  ## Follow the logs of the scheduler
 	docker compose logs -f airflow-scheduler
 
 train:  ## Train and register one month by hand, e.g. make train MONTH=2026-11
-	run_id=$$(uv run python -m db_delay_mlops.models.train --valid-month $(MONTH) | tail -1) && \
+	run_id=$$(uv run python -m db_delay_mlops.models.train --valid-month $(MONTH) --n-train-months $(TRAIN_MONTHS) \
+		| tail -1) && \
 	uv run python -m db_delay_mlops.models.register --run-id $$run_id --valid-month $(MONTH)
+
+quickstart:  ## From zero to a running stack with a small model: 3 months, ~1 GB, ~30 min
+	@echo "== 1/5 data: $(QUICK_MONTHS)"
+	for month in $(QUICK_MONTHS); do $(MAKE) data MONTH=$$month || exit 1; done
+	@echo "== 2/5 start Postgres, MLflow, Airflow, API, demo, Grafana"
+	$(MAKE) up
+	$(MAKE) wait-mlflow
+	@echo "== 3/5 small model: learn on 2026-08, stop on 2026-09, compare on 2026-10"
+	$(MAKE) train MONTH=2026-10 TRAIN_MONTHS=1
+	@echo "== 4/5 export the champion and let the API load it"
+	$(MAKE) export
+	$(MAKE) restart-api
+	@echo "== 5/5 monitoring for 2026-10 (fills Grafana)"
+	$(MAKE) monitor MONTH=2026-10
+	@echo "Done: Airflow :8080, MLflow :5000, API :8000/docs, demo :8501, Grafana :3000"
+
+wait-mlflow:  ## Wait until MLflow answers (it needs a while on the first start)
+	@for i in $$(seq 1 60); do curl -sf http://localhost:5000/health >/dev/null && exit 0; sleep 5; done; \
+		echo "MLflow did not start within 5 minutes: docker compose logs mlflow"; exit 1
 
 export:  ## Copy the current @champion out of MLflow into data/models/champion
 	uv run python -m db_delay_mlops.models.export
