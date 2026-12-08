@@ -167,6 +167,13 @@ services:
         required: false
     ports:
       - "8501:8501"
+    # Same image as the API, but Streamlit runs on 8501: replace the image's check of the API (port 8000)
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       api:
         condition: service_healthy
