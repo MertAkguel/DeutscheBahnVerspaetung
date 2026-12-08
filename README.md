@@ -58,7 +58,7 @@ As of 2026-11-24: a monthly Airflow pipeline downloads, builds and validates new
 
 ## Quickstart
 
-All commands run in the repository root. `make help` lists every shortcut.
+All commands run in the repository root. `make help` lists every shortcut. For running it (a red task, a rollback, an empty dashboard), see the runbook [OPERATIONS.md](OPERATIONS.md).
 
 **1. Install** (Python packages and git hooks):
 
@@ -489,6 +489,7 @@ Dockerfile.api              # slim image for the API
 docker-compose.yaml         # Postgres, MLflow, Airflow, API, Streamlit demo, Grafana
 grafana/                    # Grafana data source and dashboard, loaded at start-up
 Makefile                    # shortcuts: make help
+OPERATIONS.md               # runbook: what to do when something happens
 data/                       # not in git: downloaded and collected data
 mlflow_store/               # not in git: MLflow database and model files
 ```
