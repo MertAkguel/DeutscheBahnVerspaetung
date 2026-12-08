@@ -4,8 +4,8 @@ Runs on the 3rd of each month for the month before (the run on 2026-12-03 handle
 because a month is only complete once it is over.
 
     pick_month -> wait_for_data -> download -> build_features -> validate -> monitor -> retrain_needed?
-                                                                         ├─ "retrain" -> train -> register -> reload_api
-                                                                         └─ "skip"    -> keep_champion
+        "retrain": train -> register -> export_champion -> reload_api
+        "skip":    keep_champion
 
 Every task only calls one of our modules as a command, in the pipeline venv ($PIPELINE_PYTHON).
 Airflow decides when and in which order; what happens is in src/db_delay_mlops/.
@@ -80,6 +80,11 @@ def monthly_training():
     def register(mlflow_run_id: str, month: str) -> str:
         return f"{PY}.models.register --run-id {mlflow_run_id} --valid-month {month}"
 
+    @task.bash
+    def export_champion() -> str:
+        # Copy @champion out of MLflow into data/models/champion (the API's source in the cloud)
+        return f"{PY}.models.export"
+
     @task.bash(retries=3, retry_delay=timedelta(minutes=1))
     def reload_api() -> str:
         # The API loads @champion only at start-up: tell it to load again (harmless if nothing changed).
@@ -94,7 +99,7 @@ def monthly_training():
     checked >> decision
     mlflow_run_id = train(month)
     retrain_needed(decision) >> [mlflow_run_id, keep_champion]
-    register(mlflow_run_id, month) >> reload_api()
+    register(mlflow_run_id, month) >> export_champion() >> reload_api()
 
 
 monthly_training()

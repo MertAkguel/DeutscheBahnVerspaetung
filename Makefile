@@ -15,7 +15,7 @@ endif
 # Default month; override with: make data MONTH=2026-11
 MONTH ?= 2026-10
 
-.PHONY: help install lint format test integration check data monitor up down restart-api logs train api demo
+.PHONY: help install lint format test integration check data monitor up down restart-api logs train export api demo
 
 help:  ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -64,6 +64,9 @@ logs:  ## Follow the logs of the scheduler
 train:  ## Train and register one month by hand, e.g. make train MONTH=2026-11
 	run_id=$$(uv run python -m db_delay_mlops.models.train --valid-month $(MONTH) | tail -1) && \
 	uv run python -m db_delay_mlops.models.register --run-id $$run_id --valid-month $(MONTH)
+
+export:  ## Copy the current @champion out of MLflow into data/models/champion
+	uv run python -m db_delay_mlops.models.export
 
 api:  ## Run the API locally with auto-reload, for development (MLflow must run)
 	uv run uvicorn db_delay_mlops.api.main:app --reload --port 8000
