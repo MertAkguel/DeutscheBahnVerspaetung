@@ -15,7 +15,7 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
 from db_delay_mlops.api.prediction_log import log_predictions
-from db_delay_mlops.api.predictor import Predictor, load_champion
+from db_delay_mlops.api.predictor import Predictor, load_from_settings
 from db_delay_mlops.api.schemas import (
     ArrivalRequest,
     BatchRequest,
@@ -31,7 +31,7 @@ from db_delay_mlops.settings import get_settings
 logger = logging.getLogger(__name__)
 
 
-def create_app(load_predictor: Callable[[], Predictor] = load_champion) -> FastAPI:
+def create_app(load_predictor: Callable[[], Predictor] = load_from_settings) -> FastAPI:
     """Build the app. Tests pass their own load_predictor, so they need neither MLflow nor the real model."""
 
     @asynccontextmanager

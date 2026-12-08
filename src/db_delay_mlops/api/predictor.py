@@ -6,6 +6,7 @@ the web code stays thin: it only translates between HTTP and this class.
 
 from dataclasses import dataclass, field
 from difflib import get_close_matches
+from pathlib import Path
 
 import mlflow
 import mlflow.sklearn
@@ -18,8 +19,9 @@ from db_delay_mlops.api.schemas import ArrivalRequest, ModelInfo, Prediction, Re
 from db_delay_mlops.features.columns import FEATURES
 from db_delay_mlops.features.serving import features_for
 from db_delay_mlops.models.calibration import CalibratedPipeline
+from db_delay_mlops.models.export import INFO_FILE
 from db_delay_mlops.models.register import MODEL_NAME
-from db_delay_mlops.settings import configure_mlflow
+from db_delay_mlops.settings import configure_mlflow, get_settings
 
 N_REASONS = 3
 
@@ -100,3 +102,20 @@ def load_champion() -> Predictor:
         valid_pr_auc=float(pr_auc) if pr_auc else None,
     )
     return Predictor(model=model, info=info)
+
+
+def load_exported(source: str) -> Predictor:
+    """Load an export of models/export.py: a folder now, the same layout in S3 later.
+
+    Both calls understand a local path and an s3:// address, so the cloud needs no other code.
+    """
+    model = mlflow.sklearn.load_model(f"{source}/model")
+    info_file = mlflow.artifacts.download_artifacts(artifact_uri=f"{source}/{INFO_FILE}")  # local copy
+    info = ModelInfo.model_validate_json(Path(info_file).read_text(encoding="utf-8"))
+    return Predictor(model=model, info=info)
+
+
+def load_from_settings() -> Predictor:
+    """What the API calls at start-up and on POST /reload: MODEL_SOURCE decides where from."""
+    source = get_settings().model_source
+    return load_champion() if source == "mlflow" else load_exported(source)

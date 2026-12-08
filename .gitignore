@@ -226,6 +226,8 @@ data/processed/
 data/predictions/
 # Results of models/benchmark.py (machine-specific measurements)
 data/benchmarks/
+# Exported champion for the API (models/export.py); the source of truth is MLflow
+data/models/
 
 
 # my docs

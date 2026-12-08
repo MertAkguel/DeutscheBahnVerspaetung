@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     # Secret for POST /reload. None (local default) = no check. In the cloud it is set, and only
     # who sends "Authorization: Bearer <token>" (the Airflow task reload_api) may reload the model.
     reload_token: SecretStr | None = None
+    # Where the API gets its model: "mlflow" = ask the MLflow server for @champion (local stack),
+    # or the address of an export (models/export.py): a folder, later "s3://<bucket>/champion".
+    model_source: str = "mlflow"
+    # Where models/export.py writes the champion (locally; the cloud copies this folder to S3)
+    model_export_dir: Path = DATA_DIR / "models" / "champion"
 
 
 def get_settings() -> Settings:
