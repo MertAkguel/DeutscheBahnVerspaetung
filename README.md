@@ -66,18 +66,22 @@ All commands run in the repository root. `make help` lists every shortcut.
 make install
 ```
 
-**2. Data** for the months you want (the monthly pipeline needs the 12 months before a month, plus the month itself):
+**2. Everything else in one command** (needs Docker running; about 30 minutes and 1 GB the first time, most of it building the images):
 
 ```bash
-uv run python -m db_delay_mlops.data.download --start 2025-09 --end 2026-10
-make data MONTH=2026-10        # download, build and validate one month
+make quickstart
 ```
 
-**3. Start the stack** (Postgres, MLflow, Airflow, API). The first build takes about 10 minutes:
+It downloads and builds three months (August to October 2026), starts the whole stack, trains a small model (learns on August, stops early on September, is compared on October), exports it for the API and runs the monitoring for October, so every UI below already shows something. Check with `docker compose ps`: all services "Up", `airflow-init` "Exited (0)".
+
+The quickstart model learns from one month only, so it is a little weaker than the real one (PR-AUC about 0.52 instead of 0.54 on October 2026), and the drift check warns that it has only 2 of 12 reference months.
+
+**3. The real model (optional):** 12 months of data (about 5 GB) and the full training (about 5 minutes):
 
 ```bash
-make up
-docker compose ps              # all services "Up", airflow-init "Exited (0)"
+uv run python -m db_delay_mlops.data.download --start 2025-10 --end 2026-11
+for m in 2025-10 2025-11 2025-12 2026-01 2026-02 2026-03 2026-04 2026-05 2026-06 2026-07; do make data MONTH=$m; done
+make train MONTH=2026-11 && make export && make restart-api
 ```
 
 | Service | URL | What you can do |
@@ -90,14 +94,7 @@ docker compose ps              # all services "Up", airflow-init "Exited (0)"
 
 The demo reads the timetable from the DB Timetables API and needs `DB_CLIENT_ID` and `DB_API_KEY` in `.env` (free key, see [Prerequisites](#prerequisites)). Without a key it still offers a form for a single train. The DB publishes the timetable only about 18 hours ahead (measured, not documented), so the timetable tab works for today and tomorrow morning; the single-train form works for the next 7 days.
 
-The API needs a registered `@champion`. On a fresh setup, train and register one first (about an hour on 12 months of data):
-
-```bash
-make train MONTH=2026-10
-make restart-api
-```
-
-When the monthly DAG registers a new champion, its last task calls `POST /reload`, so the API serves the new model without a restart.
+When the monthly DAG registers a new champion, it exports it and calls `POST /reload`, so the API serves the new model without a restart. After a manual `make train`, run `make export && make restart-api` yourself.
 
 **4. Ask for a prediction:**
 
