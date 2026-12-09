@@ -24,6 +24,9 @@ REMOTE_DIR = "monthly_processed_data"
 # Absolute, not Path("data/raw/hf"): Airflow starts bash tasks in a temporary folder,
 # a relative path would put the file there and build_features would not find it.
 DEFAULT_DATA_DIR = DATA_DIR / "raw" / "hf"
+# The dataset is public. token=False sends no token at all: a stale token on the machine
+# (HF_TOKEN or a saved `hf auth login`) would otherwise make Hugging Face answer 401.
+TOKEN = False
 
 
 class MonthNotPublishedError(Exception):
@@ -52,7 +55,7 @@ def resolve_revision(revision: str) -> str:
     Pinning the commit makes a download reproducible: 'main' can change at any
     time, a commit hash never does.
     """
-    info = HfApi().dataset_info(REPO_ID, revision=revision)
+    info = HfApi(token=TOKEN).dataset_info(REPO_ID, revision=revision)
     return info.sha
 
 
@@ -66,6 +69,7 @@ def download_month(month: date, data_dir: Path, revision: str) -> Path:
             filename=filename,
             revision=revision,
             local_dir=data_dir,
+            token=TOKEN,
         )
     except EntryNotFoundError:  # the library only says "404 Client Error"
         raise MonthNotPublishedError(
