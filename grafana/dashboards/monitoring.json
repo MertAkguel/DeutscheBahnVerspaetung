@@ -23,8 +23,8 @@
     {
       "id": 2,
       "type": "timeseries",
-      "title": "Model quality: ROC-AUC of the champion on each month",
-      "description": "Drops more than 0.02 below the value at registration -> retrain.",
+      "title": "Model quality of the champion on each month",
+      "description": "ROC-AUC (solid, left axis) decides: more than 0.02 below the value at registration -> retrain. PR-AUC (dashed, right axis) is shown for information only, because it also moves with the share of late trains.",
       "gridPos": { "x": 0, "y": 4, "w": 12, "h": 9 },
       "datasource": { "type": "grafana-postgresql-datasource", "uid": "monitoring" },
       "targets": [
@@ -34,7 +34,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT month AS time, CASE metric WHEN 'roc_auc' THEN 'on this month' ELSE 'at registration' END AS metric, value FROM monitoring_metrics WHERE $__timeFilter(month) AND metric IN ('roc_auc', 'baseline_roc_auc') ORDER BY 1"
+          "rawSql": "SELECT month AS time, CASE metric WHEN 'roc_auc' THEN 'ROC-AUC on this month' WHEN 'baseline_roc_auc' THEN 'ROC-AUC at registration' WHEN 'pr_auc' THEN 'PR-AUC on this month' ELSE 'PR-AUC at registration' END AS metric, value FROM monitoring_metrics WHERE $__timeFilter(month) AND metric IN ('roc_auc', 'baseline_roc_auc', 'pr_auc', 'baseline_pr_auc') ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -42,7 +42,16 @@
           "decimals": 3,
           "custom": { "drawStyle": "line", "showPoints": "always", "pointSize": 9, "spanNulls": true, "lineWidth": 2 }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": "/^PR-AUC/" },
+            "properties": [
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "custom.axisLabel", "value": "PR-AUC" },
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } }
+            ]
+          }
+        ]
       },
       "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     },
@@ -125,7 +134,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT to_char(month, 'YYYY-MM') AS month, max(champion_version) AS champion, max(decision) AS decision, max(value) FILTER (WHERE metric = 'roc_auc') AS \"ROC-AUC\", max(value) FILTER (WHERE metric = 'late_share') AS \"late share\", max(value) FILTER (WHERE metric = 'n_strong_drift') AS \"features with strong drift\", max(value) FILTER (WHERE metric = 'served_matched') AS \"logged predictions matched\" FROM monitoring_metrics GROUP BY month ORDER BY month DESC"
+          "rawSql": "SELECT to_char(month, 'YYYY-MM') AS month, max(champion_version) AS champion, max(decision) AS decision, max(value) FILTER (WHERE metric = 'roc_auc') AS \"ROC-AUC\", max(value) FILTER (WHERE metric = 'pr_auc') AS \"PR-AUC\",max(value) FILTER (WHERE metric = 'late_share') AS \"late share\", max(value) FILTER (WHERE metric = 'n_strong_drift') AS \"features with strong drift\", max(value) FILTER (WHERE metric = 'served_matched') AS \"logged predictions matched\" FROM monitoring_metrics GROUP BY month ORDER BY month DESC"
         }
       ],
       "fieldConfig": {
