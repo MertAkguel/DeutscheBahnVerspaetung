@@ -17,6 +17,11 @@ endif
 # target train would report success even if the training crashed (tail itself never fails).
 .SHELLFLAGS := -o pipefail -c
 
+# Python on Windows writes into a pipe ("train | tail -1") with the old code page cp1252, which has
+# no emoji. MLflow prints "<runner emoji> View run ..." after each run, so make train crashed there. UTF-8 for every
+# Python started by make (on Linux and macOS it already is the default).
+export PYTHONUTF8 := 1
+
 # Default month; override with: make data MONTH=2026-11
 MONTH ?= 2026-10
 # Months the trees learn from; the quickstart uses 1 to be fast
