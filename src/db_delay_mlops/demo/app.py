@@ -100,6 +100,11 @@ st.title("🚆 Will my train be late?")
 
 try:
     model = api_get("/model")
+except httpx.HTTPStatusError as error:  # the API answers, but cannot predict yet
+    if error.response.status_code != 503:
+        raise
+    st.warning(f"The API runs, but has no model yet: {error.response.json()['detail']}")
+    st.stop()
 except httpx.HTTPError:
     st.error(f"The prediction API at {API_URL} is not reachable. Start the stack with: make up")
     st.stop()

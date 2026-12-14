@@ -88,7 +88,47 @@ def arrival(**changes) -> dict:
 def test_health(client):
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "model_loaded": True}
+
+
+def test_starts_without_a_model_and_loads_it_later(tiny_model, monkeypatch, tmp_path):
+    # Fresh clone: no champion exported yet. The API must start (not crash-loop) and say why it cannot predict.
+    monkeypatch.setattr(serving, "add_forecast", fake_weather)
+    monkeypatch.setenv("PREDICTION_LOG_DIR", str(tmp_path))
+    model_ready = False
+
+    def load():
+        if not model_ready:
+            raise FileNotFoundError("data/models/champion/model_info.json")
+        info = ModelInfo(model_name="db-delay-lightgbm", model_version="1", valid_month="2026-10", valid_pr_auc=0.5)
+        return Predictor(model=tiny_model, info=info)
+
+    with TestClient(create_app(load_predictor=load)) as client:
+        assert client.get("/health").json() == {"status": "ok", "model_loaded": False}  # healthy: Docker is happy
+        for response in [client.get("/model"), client.post("/predict", json=arrival())]:
+            assert response.status_code == 503
+            assert "make train" in response.json()["detail"]  # tells the user what to do
+
+        model_ready = True  # make train + make export happened
+        assert client.post("/reload").json()["model_version"] == "1"
+        assert client.get("/health").json()["model_loaded"] is True
+        assert client.post("/predict", json=arrival()).status_code == 200
+
+
+def test_failed_reload_keeps_the_old_model(tiny_model):
+    mlflow_up = True
+
+    def load():
+        if not mlflow_up:
+            raise ConnectionError("MLflow down")
+        info = ModelInfo(model_name="db-delay-lightgbm", model_version="7", valid_month="2026-10", valid_pr_auc=0.5)
+        return Predictor(model=tiny_model, info=info)
+
+    with TestClient(create_app(load_predictor=load)) as client:
+        mlflow_up = False
+        response = client.post("/reload")
+        assert response.status_code == 503
+        assert client.get("/model").json()["model_version"] == "7"  # still serving the old model
 
 
 def test_model_info(client):

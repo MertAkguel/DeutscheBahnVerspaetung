@@ -30,14 +30,26 @@ from db_delay_mlops.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
+NO_MODEL = "no model loaded yet: train and export a champion (make train, make export), then POST /reload"
+
 
 def create_app(load_predictor: Callable[[], Predictor] = load_from_settings) -> FastAPI:
     """Build the app. Tests pass their own load_predictor, so they need neither MLflow nor the real model."""
 
+    def try_load() -> Predictor | None:
+        """The champion, or None if there is none yet (fresh clone) or it cannot be loaded right now."""
+        try:
+            return load_predictor()
+        except Exception:  # any reason (no export yet, MLflow down, ...): the API must still start
+            logger.exception("could not load the model; the API runs without one until POST /reload")
+            return None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        # Runs ONCE at start-up: loading the model takes seconds, a prediction milliseconds
-        app.state.predictor = load_predictor()
+        # Runs ONCE at start-up: loading the model takes seconds, a prediction milliseconds.
+        # Without a model the API still starts (and stays healthy) and answers 503 to predictions,
+        # instead of crashing and restarting forever.
+        app.state.predictor = try_load()
         yield  # the API serves requests here; code after yield would run at shutdown
 
     app = FastAPI(
@@ -48,7 +60,10 @@ def create_app(load_predictor: Callable[[], Predictor] = load_from_settings) -> 
     )
 
     def get_predictor(request: Request) -> Predictor:
-        return request.app.state.predictor
+        predictor = request.app.state.predictor
+        if predictor is None:  # 503 = "not available right now", the client may try again later
+            raise HTTPException(status_code=503, detail=NO_MODEL)
+        return predictor
 
     # "Give this endpoint the predictor": FastAPI calls get_predictor for every request (dependency injection)
     PredictorDep = Annotated[Predictor, Depends(get_predictor)]
@@ -62,9 +77,9 @@ def create_app(load_predictor: Callable[[], Predictor] = load_from_settings) -> 
         return predictions
 
     @app.get("/health")
-    def health() -> dict[str, str]:
-        """Is the API up? Docker and monitoring call this."""
-        return {"status": "ok"}
+    def health(request: Request) -> dict[str, str | bool]:
+        """Is the API up? Docker and monitoring call this. model_loaded: can it predict yet?"""
+        return {"status": "ok", "model_loaded": request.app.state.predictor is not None}
 
     @app.get("/model")
     def model_info(predictor: PredictorDep) -> ModelInfo:
@@ -98,11 +113,13 @@ def create_app(load_predictor: Callable[[], Predictor] = load_from_settings) -> 
 
         Protected by RELOAD_TOKEN when it is set (see settings.py).
         """
-        previous = request.app.state.predictor.info.model_version
-        request.app.state.predictor = load_predictor()  # one assignment: requests see the old or the new model
-        current = request.app.state.predictor.info
-        logger.info("reload: model version %s -> %s", previous, current.model_version)
-        return current
+        old = request.app.state.predictor
+        new = try_load()
+        if new is None:  # keep serving the old model instead of losing it
+            raise HTTPException(status_code=503, detail="reload failed, the previous model is still in use")
+        request.app.state.predictor = new  # one assignment: requests see the old or the new model
+        logger.info("reload: model version %s -> %s", old.info.model_version if old else None, new.info.model_version)
+        return new.info
 
     @app.post("/predict")
     def predict(arrival: ArrivalRequest, predictor: PredictorDep) -> PredictionResponse:
