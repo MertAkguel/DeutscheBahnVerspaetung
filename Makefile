@@ -25,7 +25,7 @@ TRAIN_MONTHS ?= 11
 QUICK_MONTHS := 2026-08 2026-09 2026-10
 
 .PHONY: help install lint format test integration check data monitor up down restart-api logs train export api demo \
-	quickstart wait-mlflow check-docker
+	quickstart wait-mlflow check-docker build
 
 help:  ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -61,8 +61,14 @@ monitor:  ## Monitoring for one month inside the stack (MLflow + Grafana), e.g. 
 check-docker:  ## Stop early with a clear message if Docker is not running
 	@docker info >/dev/null 2>&1 || { echo "Docker is not running. Start Docker Desktop (or the Docker service), wait until it is ready, then run this again."; exit 1; }
 
+# Downloads the images CI published on ghcr.io. If that fails (offline, fork), "up -d" builds them here instead.
 up: check-docker  ## Start everything: Airflow :8080, MLflow :5000, API :8000, demo :8501, Grafana :3000
 	mkdir -p data/predictions logs mlflow_store  # created by you, not by Docker (which would make them root's)
+	docker compose pull --ignore-pull-failures
+	docker compose up -d
+
+build: check-docker  ## After changing src/, config/ or a Dockerfile: build the images here and restart
+	mkdir -p data/predictions logs mlflow_store
 	docker compose up -d --build
 
 down:  ## Stop the stack (data, runs and models stay)
@@ -80,7 +86,7 @@ train:  ## Train and register one month by hand, e.g. make train MONTH=2026-11
 	uv run python -m db_delay_mlops.models.register --run-id $$run_id --valid-month $(MONTH)
 
 # check-docker first: fail in a second, not after downloading 1 GB
-quickstart: check-docker  ## From zero to a running stack with a small model: 3 months, ~1 GB, ~30 min
+quickstart: check-docker  ## From zero to a running stack with a small model: 3 months of data, images from ghcr.io
 	@echo "== 1/5 data: $(QUICK_MONTHS)"
 	for month in $(QUICK_MONTHS); do $(MAKE) data MONTH=$$month || exit 1; done
 	@echo "== 2/5 start Postgres, MLflow, Airflow, API, demo, Grafana"

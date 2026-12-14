@@ -112,12 +112,12 @@ All services have `restart: always`. MLflow needs up to 3 minutes on the first s
 
 | Change | How | Then |
 | --- | --- | --- |
-| LightGBM settings | `config/training.toml`, section `[lightgbm]`; new values come from `models/tune.py` | `make up` (the config is inside the Airflow image) |
-| Calibration on/off | `config/training.toml`, `calibrate` | `make up` |
-| Retrain and warning thresholds | top of `src/db_delay_mlops/monitoring/decide.py` | `make up` |
-| Code in `src/` | edit, `make check` | `make up` (the code is inside the images) |
+| LightGBM settings | `config/training.toml`, section `[lightgbm]`; new values come from `models/tune.py` | `make build` (the config is inside the Airflow image) |
+| Calibration on/off | `config/training.toml`, `calibrate` | `make build` |
+| Retrain and warning thresholds | top of `src/db_delay_mlops/monitoring/decide.py` | `make build` |
+| Code in `src/` | edit, `make check` | `make build` (the code is inside the images) |
 | The DAG | `dags/monthly_training.py` | nothing: the folder is mounted, Airflow reads it within seconds |
-| Train type groups | `config/train_type_groups.csv` | `make up` |
+| Train type groups | `config/train_type_groups.csv` | `make build` |
 
 ## Settings (environment variables)
 

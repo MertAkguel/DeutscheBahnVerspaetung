@@ -1,6 +1,7 @@
 # Local stack: Airflow 3 (LocalExecutor) + Postgres + MLflow + prediction API + Streamlit demo + Grafana.
 #
-# Start:  make up   (creates the folders below, then: docker compose up -d --build)
+# Start:  make up      (downloads the images that CI built and published on ghcr.io, then starts)
+#         make build   (after changing src/ or a Dockerfile: builds the images here instead)
 # UI:     Airflow http://localhost:8080, MLflow http://localhost:5000, API http://localhost:8000/docs,
 #         demo http://localhost:8501, Grafana http://localhost:3000
 # Stop:   docker compose down          (data stays: Postgres volume, ./data, ./mlflow_store)
@@ -8,8 +9,10 @@
 # Shared settings for every Airflow container. "&airflow-common" names this block,
 # "<<: *airflow-common" pastes it into a service below (YAML anchors, so nothing is repeated).
 x-airflow-common: &airflow-common
+  # image: where "docker compose pull" downloads it from (built by GitHub Actions, see ci.yml).
+  # build: how to make it here instead (make build, or when the download is not possible).
   build: .
-  image: db-delay-airflow:dev
+  image: ghcr.io/mertakguel/db-delay-airflow:latest
   # Run as your WSL user (id -u), so files written to ./data and ./logs belong to you
   user: "${AIRFLOW_UID:-1000}:0"
   environment: &airflow-env
@@ -102,8 +105,8 @@ services:
   # Tracking server and model registry. Uses the mlflow from our image, so server and
   # client have the same version. Keeps your existing runs and models (./mlflow_store).
   mlflow:
-    build: .  # same image as Airflow; "build" so a fresh clone does not try to download it
-    image: db-delay-airflow:dev
+    build: .  # same image as Airflow: downloaded or built only once for both
+    image: ghcr.io/mertakguel/db-delay-airflow:latest
     user: "${AIRFLOW_UID:-1000}:0"
     entrypoint: /opt/pipeline/.venv/bin/mlflow
     command:
@@ -133,7 +136,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
-    image: db-delay-api:dev
+    image: ghcr.io/mertakguel/db-delay-api:latest
     environment:
       MLFLOW_TRACKING_URI: http://mlflow:5000
     ports:
@@ -157,7 +160,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
-    image: db-delay-api:dev
+    image: ghcr.io/mertakguel/db-delay-api:latest
     command:
       ["streamlit", "run", "src/db_delay_mlops/demo/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
     environment:

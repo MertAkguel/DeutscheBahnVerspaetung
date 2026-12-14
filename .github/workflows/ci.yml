@@ -30,10 +30,14 @@ jobs:
       - name: Test
         run: uv run pytest
 
-  # Runs next to "check" (jobs are parallel unless one "needs" the other).
-  # Catches a broken Dockerfile before "make up" or a deployment does.
+  # Builds both images and, on a push to main, publishes them on the GitHub Container Registry
+  # (ghcr.io). "make up" downloads them from there, so nobody has to build for 40 minutes.
   images:
+    needs: check  # publish only code that passed lint and tests
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write  # lets the built-in GITHUB_TOKEN push to ghcr.io; no own secret needed
     strategy:
       fail-fast: false  # if one image breaks, still build the other: two problems are seen at once
       matrix:  # the same steps, once per entry
@@ -47,18 +51,32 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
-      - name: Build ${{ matrix.name }} image
+      - name: Log in to the GitHub Container Registry
+        if: github.event_name == 'push'  # pull requests only build, they never publish
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and on main publish) the ${{ matrix.name }} image
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          tags: db-delay-${{ matrix.name }}:ci
-          push: false  # only build here; publishing to a registry comes with the cloud step
-          load: true  # keep the image on the runner, so the next step can start it
+          # latest: what docker-compose.yaml downloads. The commit hash: a fixed version to go back to.
+          # ghcr.io needs a lower-case owner name.
+          tags: |
+            ghcr.io/mertakguel/db-delay-${{ matrix.name }}:latest
+            ghcr.io/mertakguel/db-delay-${{ matrix.name }}:${{ github.sha }}
+          # Links the package to this repository on GitHub (shown on the repository page)
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          push: ${{ github.event_name == 'push' }}
+          load: true  # also keep the image on the runner, so the next step can start it
           cache-from: type=gha,scope=${{ matrix.name }}  # reuse layers of earlier runs (GitHub cache)
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
 
       - name: Smoke test the API image
         if: matrix.name == 'api'
         # Starts the image and imports the app: fails if a package or system library is missing
-        run: docker run --rm db-delay-api:ci python -c "import db_delay_mlops.api.main; print('api image ok')"
+        run: docker run --rm ghcr.io/mertakguel/db-delay-api:latest python -c "import db_delay_mlops.api.main; print('api image ok')"
