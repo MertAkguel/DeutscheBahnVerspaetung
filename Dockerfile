@@ -23,16 +23,21 @@ USER airflow
 WORKDIR /opt/pipeline
 ENV UV_PROJECT_ENVIRONMENT=/opt/pipeline/.venv \
     UV_LINK_MODE=copy \
-    UV_COMPILE_BYTECODE=1
+    UV_COMPILE_BYTECODE=1 \
+    UV_CACHE_DIR=/opt/uv-cache
+
+# --mount=type=cache: uv's download cache lives next to the image, only while building
+# (uid 50000 = user airflow, so it may write there). Without it, ~1 GB of downloaded
+# packages would be frozen into the image for nothing.
 
 # 1) Only the dependencies: this layer is cached as long as uv.lock does not change
 COPY --chown=airflow:0 pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN --mount=type=cache,target=/opt/uv-cache,uid=50000,gid=0 uv sync --frozen --no-dev --no-install-project
 
 # 2) Our code and config: changes often, so it comes last
 COPY --chown=airflow:0 src ./src
 COPY --chown=airflow:0 config ./config
-RUN uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/opt/uv-cache,uid=50000,gid=0 uv sync --frozen --no-dev
 
 # data/ is not in the image: it is mounted as a volume (see docker-compose.yaml)
 ENV PIPELINE_PYTHON=/opt/pipeline/.venv/bin/python
