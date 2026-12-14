@@ -68,6 +68,29 @@ def test_row_rules(raw_month):
     assert kept["stada_name"].item() == "Düsseldorf Hbf"
 
 
+def test_build_month_gives_the_same_file_twice(raw_month, tmp_path, monkeypatch):
+    # Rows in a scrambled order, two at the same minute: the file must still come out sorted and identical,
+    # because LightGBM's subsample picks rows by position (another order = another model).
+    def fake_weather(df, time_col, station_col):  # no Open-Meteo in tests
+        return df.with_columns(
+            temperature_2m=pl.lit(5.0), precipitation=pl.lit(0.0), weather_code=pl.lit(3, dtype=pl.Int16)
+        )
+
+    monkeypatch.setattr(build, "add_weather", fake_weather)
+    at = datetime(2026, 10, 1, 14, 30)
+    month = raw_month(
+        [
+            raw_row(id="c-2610011400-1", arrival_planned_time=at + timedelta(hours=2)),
+            raw_row(id="b-2610011400-1", arrival_planned_time=at),
+            raw_row(id="a-2610011400-1", arrival_planned_time=at),
+        ]
+    )
+    first = build.build_month(month, tmp_path / "run1")
+    second = build.build_month(month, tmp_path / "run2")
+    assert pl.read_parquet(first)["id"].to_list() == ["a-2610011400-1", "b-2610011400-1", "c-2610011400-1"]
+    assert first.read_bytes() == second.read_bytes()
+
+
 @pytest.mark.parametrize(("delay_minutes", "late"), [(0, 0), (5, 0), (6, 1), (30, 1)])
 def test_late_means_six_minutes_or_more(delay_minutes, late):
     actual = datetime(2026, 10, 1, 14, 30) + timedelta(minutes=delay_minutes)

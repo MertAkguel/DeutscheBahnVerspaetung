@@ -98,7 +98,10 @@ def build_month(month: str, out_dir: Path = OUT_DIR) -> Path:
     arrivals = add_timetable_features(scan_arrivals(month)).collect()
     arrivals = add_is_holiday(arrivals, time_col="arrival_planned_time", station_col="stada_name")
     arrivals = add_weather(arrivals, time_col="arrival_planned_time", station_col="stada_name")
-    table = arrivals.select(*METADATA, *FEATURES, TARGET)
+    # Fixed row order: Polars joins run in parallel and return rows in a different order on every run.
+    # LightGBM's subsample picks rows by position, so another order means a (slightly) different model.
+    # id is unique per arrival, so this order is the same on every machine and every run.
+    table = arrivals.select(*METADATA, *FEATURES, TARGET).sort("arrival_planned_time", "id")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"arrivals-{month}.parquet"
