@@ -1,6 +1,7 @@
 """Tests for the FastAPI app, with a tiny model trained in the test (no MLflow, no internet)."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
@@ -230,3 +231,10 @@ def test_weather_service_down_gives_503(client, monkeypatch):
     monkeypatch.setattr(serving, "add_forecast", broken_weather)
     response = client.post("/predict", json=arrival())
     assert response.status_code == 503
+
+
+def test_times_with_a_time_zone_are_read_as_local_time(client):
+    # Swagger fills ride_start with "now" in UTC ("...Z"); comparing it with a plain time crashed (500)
+    start_utc = TOMORROW.replace(hour=15, minute=30, tzinfo=ZoneInfo("Europe/Berlin")).astimezone(UTC)
+    response = client.post("/predict", json=arrival(ride_start=start_utc.isoformat().replace("+00:00", "Z")))
+    assert response.status_code == 200

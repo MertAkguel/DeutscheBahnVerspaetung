@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from difflib import get_close_matches
 from functools import cache
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -20,6 +21,12 @@ from db_delay_mlops.paths import TRAIN_TYPE_GROUPS_FILE
 
 MAX_DAYS_AHEAD = 7  # weather forecasts further ahead are too unreliable for our day-ahead model
 MAX_BATCH_SIZE = 500
+BERLIN = ZoneInfo("Europe/Berlin")  # the timetable and the model use German local time
+
+# Examples for /docs: tomorrow, so "Try it out" works on any day (a fixed date would expire)
+_TOMORROW = (datetime.now() + timedelta(days=1)).date().isoformat()
+EXAMPLE_ARRIVAL = f"{_TOMORROW}T17:42:00"
+EXAMPLE_RIDE_START = f"{_TOMORROW}T16:30:00"
 
 # Risk levels instead of yes/no: the probabilities are not perfectly calibrated (Brier score),
 # rough levels are more honest. About 22 % of all arrivals are late (base rate).
@@ -50,8 +57,19 @@ class ArrivalRequest(BaseModel):
     )
     final_destination: str | None = Field(default=None, description="Last stop of the train", examples=["Aachen Hbf"])
     stop_number: int = Field(ge=1, description="Number of this stop on the ride (1 = first stop)", examples=[12])
-    planned_arrival: datetime = Field(description="Planned arrival, local time", examples=["2026-12-04T17:42:00"])
-    ride_start: datetime = Field(description="Planned departure at the first stop, local time")
+    planned_arrival: datetime = Field(description="Planned arrival, local time", examples=[EXAMPLE_ARRIVAL])
+    ride_start: datetime = Field(
+        description="Planned departure at the first stop, local time", examples=[EXAMPLE_RIDE_START]
+    )
+
+    @field_validator("planned_arrival", "ride_start")
+    @classmethod
+    def to_local_time(cls, value: datetime) -> datetime:
+        # "...Z" or "+01:00" carry a time zone, plain times do not; Python cannot compare the two.
+        # So times with a zone are converted to German local time, then the zone is dropped.
+        if value.tzinfo is not None:
+            value = value.astimezone(BERLIN).replace(tzinfo=None)
+        return value
 
     @field_validator("station")
     @classmethod
