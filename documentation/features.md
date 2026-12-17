@@ -1,0 +1,150 @@
+# Target and features
+
+Which rows are used, what the model predicts and which 13 features it gets, plus the first findings from the data analysis. Back to the [README](../README.md).
+
+### Prediction setting
+
+The prediction is made **the day before**, e.g. at 18:00 for all stops of the next day. **Leakage rule:** a feature is only allowed if it is already known at that moment. Every feature below was checked against this rule.
+
+### Rows: which stops are used
+
+A row is one arrival of one train at one station. A row is kept if all of the following hold:
+
+| Rule | Why |
+| --- | --- |
+| The EVA number is one of our 134 rail EVA numbers (`collect = true`, 110 stations) | Consistent history from 2024-07 on |
+| `train_group` is `long_distance`, `regional` or `s_bahn` | Buses have no real-time data and would look punctual |
+| The stop has a planned arrival (`arrival_planned_time` is set) | The first stop of a ride has no arrival |
+| The arrival is not cancelled (`arrival_is_canceled = false`) | Follows the DB definition, see limitations |
+| The stop is in the timetable (`has_plan_record = true`) | The day before, only planned stops are known. Unplanned extra stops and short-notice replacement trains do not exist yet at prediction time, so the model should not learn from them. |
+
+Effect of the rules in July 2024 (`notebooks/03_column_selection.ipynb`):
+
+| Step | Rows left |
+| --- | --- |
+| All rows at the 146 EVA numbers | 2,029,509 |
+| + rail EVA number | 1,981,930 |
+| + rail train group | 1,908,261 |
+| + planned arrival (not the first stop) | 1,489,182 |
+| + not cancelled | 1,418,566 |
+| + in the timetable | **1,405,544** (20.7 % late) |
+
+The first stop of a ride removes the most rows: many trains start at the large stations we cover.
+
+### Target y
+
+```
+arrival_delay_min = arrival_change_time − arrival_planned_time
+y = 1 if arrival_delay_min ≥ 6 else 0
+```
+
+- Binary classification; the model outputs the probability that y = 1.
+- The **arrival** is used, because the question is whether the train *arrives* on time. `delay_in_min` from the dataset mostly describes the departure and is not used.
+- Early arrivals (negative delay) count as on time.
+
+### Features X
+
+| Feature | Source | How it is computed | Why it may matter |
+| --- | --- | --- | --- |
+| `stada_name` | `config/stations.csv` | Official name of the station where this arrival happens, joined via `eva`. All EVA numbers of a station (e.g. its S-Bahn level) share it. | Some stations are bottlenecks (e.g. Hamm, Bielefeld) |
+| `line_number` | dataset | Line of the train, e.g. `RE6`, `S1` | Lines share routes and their problems; more stable than the train number |
+| `final_destination_station` | dataset | Last station of the ride | Direction and length of the route |
+| `train_group` | `config/train_type_groups.csv` | `long_distance`, `regional` or `s_bahn`, mapped from `train_type` | Groups behave very differently (S-Bahn ~11 % late, ICE ~50 %). The group stays stable when an operator changes its brand (e.g. `RE` → `NX`), the raw train type does not. |
+| `train_line_station_num` | dataset | Position of this stop within the ride (1 = first stop) | Delays build up along the ride |
+| `minutes_since_departure` | dataset | `arrival_planned_time` minus the planned start time of the ride, which is part of the stop `id` (`YYMMDDHHmm`) | How long the train has been on its way |
+| `hour` | `arrival_planned_time` | Hour of the planned arrival, 0–23, local German time | Rush hours: the late share rises from 9 % at 4:00 to 28 % at 17:00 (July 2024) |
+| `weekday` | `arrival_planned_time` | Day of the week of the planned arrival, ISO numbering: **1 = Monday … 7 = Sunday** (Polars `.dt.weekday()`; Python's `datetime.weekday()` would give 0 = Monday) | Commuter days vs. weekend |
+| `month` | `arrival_planned_time` | Month of the planned arrival, 1–12 | Seasons: winter, autumn leaves, summer heat |
+| `is_holiday` | [`holidays`](https://pypi.org/project/holidays/) | Whether the date of the planned arrival is a public holiday in the federal state of the station | Different traffic on holidays |
+| `temperature_2m` | Open-Meteo Previous Runs API | Temperature 2 m above ground, **forecast made the day before** (`_previous_day1`) for the station's coordinates and the hour of the planned arrival | Heat and frost cause failures of switches and air conditioning |
+| `precipitation` | Open-Meteo Previous Runs API | Precipitation in mm, forecast made the day before, same station and hour | Heavy rain |
+| `weather_code` | Open-Meteo Previous Runs API | WMO weather code, forecast made the day before, same station and hour. Covers e.g. thunderstorms, snowfall and heavy rain. Heat has no code; it is covered by `temperature_2m`. | Storms and snow disrupt traffic |
+
+**Why the forecast and not the measured weather:** the measured weather of the travel day is not known the day before. A model trained on it would look good in tests and fail in production, because that value does not exist yet when the prediction is made.
+
+**Why the planned and not the actual time:** all time-based features (`hour`, `weekday`, `month`, `is_holiday`, weather) are computed from `arrival_planned_time`. The dataset column `time` and `arrival_change_time` hold the actual time, which already contains the delay.
+
+### How the features are computed
+
+Holidays and weather only need **a time column and a station column**. Federal state and coordinates are looked up in `config/stations.csv` in the background, so the same functions work for training, the API and the demo app.
+
+```python
+from db_delay_mlops.features.holidays import add_is_holiday, is_holiday
+from db_delay_mlops.features.weather import add_weather, weather_at
+
+# whole DataFrame
+arrivals = add_is_holiday(arrivals, time_col="arrival_planned_time", station_col="stada_name")
+arrivals = add_weather(arrivals, time_col="arrival_planned_time", station_col="stada_name")
+
+# single stop
+is_holiday(datetime(2024, 10, 31, 8, 0), "Hamburg Hbf")  # True: Reformationstag
+weather_at(datetime(2024, 7, 15, 17, 42), "Köln Hbf")   # {'temperature_2m': 27.9, 'precipitation': 0.1, 'weather_code': 3}
+```
+
+| Module | What it does |
+| --- | --- |
+| `features/station_info.py` | Reads `config/stations.csv` once (cached) and maps a station name or EVA number to federal state and coordinates. All EVA numbers of a station use the coordinates of its main EVA number. Unknown stations raise an error instead of silently returning empty features. |
+| `features/holidays.py` | Builds a table of all public holidays per federal state with the `holidays` package and joins it on (federal state, date of the planned arrival). Duplicates are removed, so two holidays on one day cannot duplicate rows. |
+| `features/weather.py` | Finds every month that occurs in the time column, loads it from `data/raw/weather/weather-YYYY-MM.parquet` or fetches it from Open-Meteo first (25 stations per request, 1 s pause), and joins on (station, hour of the planned arrival). `weather_category()` turns WMO codes into readable categories (clear, cloudy, fog, drizzle, rain, heavy rain, snow, thunderstorm). |
+| `paths.py` | Absolute project paths, so the code works from the repository root, from `notebooks/` and later from Airflow |
+
+Technical details that matter for correctness:
+
+- **Time zone:** the timetable data and the weather are both in local German time (`Europe/Berlin`). On the night of the autumn clock change, 02:00 exists twice; the weather keeps the first value.
+- **Time precision:** the timetable uses nanoseconds, the weather microseconds. Join keys must have the same type, so both are cast to microseconds before the join.
+- **Month boundaries:** a monthly file also contains arrivals planned just before midnight of the previous month. `add_weather` loads every month that occurs, so these rows get their weather too.
+
+### Columns that are not used
+
+| Column | Reason |
+| --- | --- |
+| `delay_in_min`, `arrival_change_time`, `departure_change_time`, `time` | The outcome itself, only known after the ride |
+| `arrival_is_canceled`, `departure_is_canceled` | Only known on the travel day; cancelled arrivals are removed |
+| `is_replacement_train`, `is_additional_stop`, `replaced_train_type`, `replaced_train_number` | Mostly decided at short notice, not known the day before |
+| `train_type` | Replaced by `train_group`, because brands change over time |
+| `train_number` | About 15,000 different values that are partly reassigned at the December timetable change; `line_number` carries most of the information |
+| `xml_station_name` | Replaced by `stada_name`, which is the same for all levels of a station |
+| `eva`, `id`, `train_line_ride_id` | IDs, used for joins and grouping, not as features |
+
+**Considered for later:** school holidays and bridge days, wind speed and gusts, station size (`category`), delay rate of a line in the past 30 days (only computed from data up to the end of the previous month, so training and production see the same information).
+
+## First findings from the data analysis
+
+All numbers refer to arrivals that pass the row rules above.
+
+**Late share by weather forecast, July 2024** (1,405,544 arrivals, 20.7 % late):
+
+| Forecast | Arrivals | Late share |
+| --- | --- | --- |
+| heavy rain | 55 | 25.5 % |
+| rain | 179,637 | 23.0 % |
+| thunderstorm | 15,775 | 22.9 % |
+| cloudy | 1,057,607 | 20.5 % |
+| clear | 147,193 | 19.1 % |
+| drizzle | 628 | 14.5 % |
+| fog | 4,649 | 13.7 % |
+
+| Forecast temperature | Arrivals | Late share |
+| --- | --- | --- |
+| 10–20 °C | 644,619 | 18.1 % |
+| 20–25 °C | 491,485 | 21.4 % |
+| 25–30 °C | 222,428 | 24.4 % |
+| ≥ 30 °C | 46,794 | 30.2 % |
+
+**The time of day is a confounder.** It drives both the weather and the delays: fog is almost only forecast between 4:00 and 7:00, when only about 10 % of arrivals are late; heat above 30 °C only between 11:00 and 19:00, when up to 28 % are late. Comparing within the same hours gives a fairer picture:
+
+| Comparison | Without | With | Effect |
+| --- | --- | --- | --- |
+| Fog, only 4:00–8:59 | 13.0 % | 12.7 % | about 0 |
+| Heat ≥ 30 °C, only 15:00–18:59 | 25.6 % | 31.8 % | +6 percentage points |
+| Heat ≥ 30 °C, all hours | 18.1 % | 30.2 % | +12 percentage points |
+
+So the "fog makes trains punctual" effect disappears completely, and about half of the heat effect is due to the time of day. A model that gets `hour` and the weather at the same time can separate these effects. Feature importances and SHAP values still only show what **helps the prediction**, not what **causes** delays. Public holidays have a similar confounder: on holidays a Sunday timetable with fewer trains and fewer commuters runs, so `is_holiday` must be read together with `weekday`.
+
+**Other findings:**
+
+- **Train groups differ strongly:** in September 2026 about 12 % of S-Bahn arrivals but 55 % of ICE arrivals were late.
+- **Local hot spots:** in September 2026, 76 % of ICE arrivals in Hamm and 83 % in Bielefeld were late, compared with 36 % in Hamm across all trains in July 2024. This is the kind of real drift the monitoring has to detect.
+- **Small samples mislead:** a station with a single diverted ICE that was late shows "100 % late". The station map therefore hides stations with fewer than 30 arrivals of the selected train types.
+- **Buses have no real-time data:** 86 % of bus arrivals are exactly on time, so buses are excluded.
+- **The format of `line_number` changed:** in July 2024 DB trains only had digits (S-Bahn `"1"`), in July 2026 always a prefix (`"S1"`). Without cleaning, the same line would get two different values and the model would see unknown lines in the test data. The feature `line` therefore puts the train type in front of digit-only values.
