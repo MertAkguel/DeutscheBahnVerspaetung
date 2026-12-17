@@ -219,8 +219,17 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Project data (downloaded, never committed)
-data/raw/
+# Project data (downloaded, never committed) ...
+data/raw/*
+# ... except the weather of the quickstart months (~185 KB each): Open-Meteo
+# is often slow (timeouts cost ~30 min on a fresh clone) and may revise old
+# values, so everyone gets the same weather as the published results.
+!data/raw/weather/
+data/raw/weather/*
+!data/raw/weather/weather-2026-07.parquet
+!data/raw/weather/weather-2026-08.parquet
+!data/raw/weather/weather-2026-09.parquet
+!data/raw/weather/weather-2026-10.parquet
 data/processed/
 # Prediction log of the API (one .jsonl per day, read by the monitoring)
 data/predictions/
