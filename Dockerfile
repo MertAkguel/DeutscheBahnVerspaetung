@@ -30,11 +30,13 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/pipeline/.venv \
 # (uid 50000 = user airflow, so it may write there). Without it, ~1 GB of downloaded
 # packages would be frozen into the image for nothing.
 
-# 1) Only the dependencies: this layer is cached as long as uv.lock does not change
-COPY --chown=airflow:0 pyproject.toml uv.lock README.md ./
+# 1) Only the dependencies: this layer is cached as long as pyproject.toml and uv.lock do not change.
+#    README.md is NOT copied here: every README edit would otherwise rebuild this ~1 GB layer.
+COPY --chown=airflow:0 pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/opt/uv-cache,uid=50000,gid=0 uv sync --frozen --no-dev --no-install-project
 
-# 2) Our code and config: changes often, so it comes last
+# 2) Our code and config: changes often, so it comes last (uv needs README.md to build our package)
+COPY --chown=airflow:0 README.md ./
 COPY --chown=airflow:0 src ./src
 COPY --chown=airflow:0 config ./config
 RUN --mount=type=cache,target=/opt/uv-cache,uid=50000,gid=0 uv sync --frozen --no-dev
